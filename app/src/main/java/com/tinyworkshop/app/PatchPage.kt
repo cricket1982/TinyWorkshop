@@ -354,8 +354,13 @@ class PatchPage(w: WorkshopView) : Page(w) {
                 val pt = if (x >= 0) portAt(x, y) else null
                 if (pt != null) {
                     val (n, isOut, k) = pt
-                    if (cd.fromOut && !isOut) patch.connect(cd.node, cd.port, n.id, k)
-                    else if (!cd.fromOut && isOut) patch.connect(n.id, k, cd.node, cd.port)
+                    var dst: PNode? = null
+                    if (cd.fromOut && !isOut) { patch.connect(cd.node, cd.port, n.id, k); dst = n }
+                    else if (!cd.fromOut && isOut) { patch.connect(n.id, k, cd.node, cd.port); dst = patch.node(cd.node) }
+                    app.graphChanged()
+                    if (dst != null && patch.fedOnlyByGlobal(dst))
+                        app.toast("${dst.def.name} runs per voice, so it only sounds while notes are held. Tap its V to make it global.")
+                    return
                 }
                 app.graphChanged()
             }
@@ -410,6 +415,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
 
     private fun setZone(n: PNode, voice: Boolean) {
         n.voice = voice
+        n.autoZone = false
         app.graphChanged(sendParamsOf = n)
         app.toast(if (voice) "${n.def.name}: one per voice" else "${n.def.name}: global (one for all voices)")
     }

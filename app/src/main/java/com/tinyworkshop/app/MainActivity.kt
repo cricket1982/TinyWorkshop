@@ -78,6 +78,7 @@ class MainActivity : Activity(), SensorEventListener {
             } else patch = Factory.all[0].copy()
         } catch (_: Exception) { patch = Factory.all[0].copy() }
         if (patch.nodes.isEmpty()) patch = Factory.all[0].copy()
+        patch.autoZones()
         patch.sendAll()
         tapeSet.sendAll()
         if (tapeSet.inputOn) {
@@ -135,6 +136,8 @@ class MainActivity : Activity(), SensorEventListener {
     fun setParam(n: PNode, p: Int, v: Float) { patch.set(n, p, v); view.invalidate() }
 
     fun graphChanged(sendParamsOf: PNode? = null) {
+        val moved = patch.autoZones()
+        if (moved.isNotEmpty()) toast(moved.joinToString { it.def.name } + " moved to global: it comes after a global module")
         patch.sendGraph()
         sendParamsOf?.let { patch.sendParams(it) }
         view.invalidate()
@@ -189,6 +192,7 @@ class MainActivity : Activity(), SensorEventListener {
         view.releaseAll()
         Native.panic()
         patch = p.copy()
+        patch.autoZones()
         patch.sendAll()
         view.patchPage.refit()
         view.invalidate()

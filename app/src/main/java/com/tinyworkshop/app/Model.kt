@@ -60,8 +60,12 @@ object Defs {
 // ====================================================================== the patch
 class PNode(val id: Int, val type: Int, var voice: Boolean, var x: Float, var y: Float, val v: FloatArray) {
     val def get() = Defs[type]
-    fun copy() = PNode(id, type, voice, x, y, v.copyOf())
+    /** true until the user picks V or G themselves; then the app may move it to the global zone on its own */
+    var autoZone = true
 }
+
+/** modules whose unpatched inputs follow the note (pitch, gate, per-note triggers), so they mean something per voice */
+private val NOTE_AWARE = setOf("vco", "core", "env", "func", "lpg", "vcf", "comb", "seq", "hold", "lfo", "pan")
 
 data class Cable(val src: Int, val so: Int, val dst: Int, val di: Int)
 
@@ -99,6 +103,32 @@ class Patch(var name: String) {
 
     fun cableInto(dst: Int, di: Int) = cables.firstOrNull { it.dst == dst && it.di == di }
 
+    /**
+     * A voice module fed only by global modules (e.g. a wavefolder after the reverb) would only run while notes are
+     * held, and would get the global signal once per voice. Move such modules to the global zone, unless they follow
+     * the note themselves or the user chose the zone. Returns the modules that moved.
+     */
+    fun autoZones(): List<PNode> {
+        val moved = ArrayList<PNode>()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (n in nodes) {
+                if (!n.voice || !n.autoZone || !n.def.canSwitchZone || n.def.key in NOTE_AWARE) continue
+                val ins = cables.filter { it.dst == n.id }
+                if (ins.isEmpty()) continue
+                if (ins.all { c -> node(c.src)?.voice == false }) { n.voice = false; moved.add(n); changed = true }
+            }
+        }
+        return moved
+    }
+
+    /** a voice module whose only sources are global (shown as a hint, it will only sound while notes are held) */
+    fun fedOnlyByGlobal(n: PNode): Boolean {
+        val ins = cables.filter { it.dst == n.id }
+        return n.voice && ins.isNotEmpty() && ins.all { c -> node(c.src)?.voice == false }
+    }
+
     fun set(n: PNode, p: Int, value: Float) { n.v[p] = value; Native.setParam(n.id, p, value) }
 
     // ---- engine sync
@@ -130,7 +160,7 @@ class Patch(var name: String) {
             val vals = JSONObject()
             for (p in d.params) vals.put(p.name, n.v[p.index].toDouble())
             ns.put(JSONObject().apply {
-                put("id", n.id); put("key", d.key); put("voice", n.voice); put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
+                put("id", n.id); put("key", d.key); put("voice", n.voice); put("auto", n.autoZone); put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
             })
         }
         o.put("nodes", ns)
@@ -162,6 +192,7 @@ class Patch(var name: String) {
                 val id = j.getInt("id")
                 val n = PNode(id, d.index, j.optBoolean("voice", d.defaultVoice), j.optDouble("x", 0.0).toFloat(), j.optDouble("y", 0.0).toFloat(),
                     FloatArray(d.params.size) { d.params[it].def })
+                n.autoZone = j.optBoolean("auto", true)
                 if (!d.canSwitchZone) n.voice = d.defaultVoice
                 j.optJSONObject("values")?.let { vals -> for (pd in d.params) if (vals.has(pd.name)) n.v[pd.index] = vals.getDouble(pd.name).toFloat() }
                 p.nodes.add(n)
