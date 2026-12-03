@@ -1,0 +1,265 @@
+package com.tinyworkshop.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+// ====================================================================== module definitions (from the engine)
+class PDef(val index: Int, val name: String, val def: Float, val type: Int, val bipolar: Boolean, val choices: List<String>) {
+    val isChoice get() = type == 6
+}
+
+class InPort(val name: String, val mod: Int)
+
+class MDef(
+    val index: Int, val key: String, val name: String, val cat: String, val zone: Int, val nUser: Int, val unique: Boolean,
+    val help: String, val ins: List<InPort>, val outs: List<String>, val params: List<PDef>
+) {
+    /** attenuverter parameter for input k (or -1) */
+    val attOfInput = IntArray(ins.size) { -1 }
+    init {
+        var a = nUser
+        for (k in ins.indices) if (ins[k].mod >= 0) attOfInput[k] = a++
+    }
+    val canSwitchZone get() = zone == Z_VOICE || zone == Z_GLOBAL
+    val defaultVoice get() = zone == Z_VOICE || zone == Z_VOICE_ONLY
+
+    companion object {
+        const val Z_VOICE = 0; const val Z_GLOBAL = 1; const val Z_VOICE_ONLY = 2; const val Z_GLOBAL_ONLY = 3
+    }
+}
+
+object Defs {
+    val all: List<MDef> by lazy { Native.moduleDefs().mapIndexed { i, s -> parse(i, s) } }
+    fun byKey(k: String): MDef? = all.firstOrNull { it.key == k }
+    operator fun get(i: Int) = all[i]
+
+    /** category -> colour */
+    fun colour(cat: String) = when (cat) {
+        "Source" -> Col.amber
+        "Mod" -> Col.violet
+        "Process" -> Col.clay
+        "FX" -> Col.sky
+        else -> Col.moss
+    }
+
+    private fun parse(index: Int, s: String): MDef {
+        val lines = s.split('\n')
+        val h = lines[0].split('\t')
+        val ins = if (lines[2].isEmpty()) emptyList() else lines[2].split('\t').map { val f = it.split('|'); InPort(f[0], f[1].toInt()) }
+        val outs = if (lines[3].isEmpty()) emptyList() else lines[3].split('\t')
+        val params = ArrayList<PDef>()
+        for (l in lines.drop(4)) {
+            if (l.isEmpty()) continue
+            val f = l.split('\t')
+            params.add(PDef(params.size, f[0], f[1].toFloat(), f[2].toInt(), f[3] == "1", if (f.size > 4 && f[4].isNotEmpty()) f[4].split('|') else emptyList()))
+        }
+        return MDef(index, h[0], h[1], h[2], h[3].toInt(), h[4].toInt(), h[5] == "1", lines[1], ins, outs, params)
+    }
+}
+
+// ====================================================================== the patch
+class PNode(val id: Int, val type: Int, var voice: Boolean, var x: Float, var y: Float, val v: FloatArray) {
+    val def get() = Defs[type]
+    fun copy() = PNode(id, type, voice, x, y, v.copyOf())
+}
+
+data class Cable(val src: Int, val so: Int, val dst: Int, val di: Int)
+
+/** a Play page knob: a parameter of a module */
+data class Quick(val node: Int, val param: Int)
+
+class Patch(var name: String) {
+    val nodes = ArrayList<PNode>()
+    val cables = ArrayList<Cable>()
+    val quick = ArrayList<Quick>()
+    var voices = 8
+    var glide = 0f          // seconds
+    private var nextId = 1
+
+    fun node(id: Int) = nodes.firstOrNull { it.id == id }
+
+    fun add(key: String, x: Float, y: Float, voice: Boolean? = null): PNode {
+        val d = Defs.byKey(key) ?: throw IllegalArgumentException("no module $key")
+        val n = PNode(nextId++, d.index, voice ?: d.defaultVoice, x, y, FloatArray(d.params.size) { d.params[it].def })
+        nodes.add(n)
+        return n
+    }
+
+    fun remove(n: PNode) {
+        nodes.remove(n)
+        cables.removeAll { it.src == n.id || it.dst == n.id }
+        quick.removeAll { it.node == n.id }
+    }
+
+    /** connect, replacing whatever was in that input */
+    fun connect(src: Int, so: Int, dst: Int, di: Int) {
+        cables.removeAll { it.dst == dst && it.di == di }
+        cables.add(Cable(src, so, dst, di))
+    }
+
+    fun cableInto(dst: Int, di: Int) = cables.firstOrNull { it.dst == dst && it.di == di }
+
+    fun set(n: PNode, p: Int, value: Float) { n.v[p] = value; Native.setParam(n.id, p, value) }
+
+    // ---- engine sync
+    fun sendGraph() {
+        val ids = IntArray(nodes.size) { nodes[it].id }
+        val types = IntArray(nodes.size) { nodes[it].type }
+        val zones = IntArray(nodes.size) { if (nodes[it].voice) 1 else 0 }
+        val cab = IntArray(cables.size * 4)
+        for ((i, c) in cables.withIndex()) { cab[i * 4] = c.dst; cab[i * 4 + 1] = c.di; cab[i * 4 + 2] = c.src; cab[i * 4 + 3] = c.so }
+        Native.setGraph(ids, types, zones, cab)
+    }
+    fun sendParams(n: PNode) { for (p in n.v.indices) Native.setParam(n.id, p, n.v[p]) }
+    fun sendAll() {
+        sendGraph()
+        for (n in nodes) sendParams(n)
+        Native.setVoices(voices)
+        Native.setGlide(glide)
+    }
+
+    fun copy(): Patch = fromJson(toJson())
+
+    // ---- JSON (modules by key, params and ports by name, so old patches survive new versions)
+    fun toJson(): JSONObject {
+        val o = JSONObject()
+        o.put("name", name); o.put("voices", voices); o.put("glide", glide.toDouble()); o.put("version", 1)
+        val ns = JSONArray()
+        for (n in nodes) {
+            val d = n.def
+            val vals = JSONObject()
+            for (p in d.params) vals.put(p.name, n.v[p.index].toDouble())
+            ns.put(JSONObject().apply {
+                put("id", n.id); put("key", d.key); put("voice", n.voice); put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
+            })
+        }
+        o.put("nodes", ns)
+        val cs = JSONArray()
+        for (c in cables) {
+            val s = node(c.src) ?: continue
+            val d = node(c.dst) ?: continue
+            cs.put(JSONObject().apply { put("src", c.src); put("out", s.def.outs[c.so]); put("dst", c.dst); put("in", d.def.ins[c.di].name) })
+        }
+        o.put("cables", cs)
+        val q = JSONArray()
+        for (k in quick) {
+            val n = node(k.node) ?: continue
+            q.put(JSONObject().apply { put("node", k.node); put("param", n.def.params[k.param].name) })
+        }
+        o.put("quick", q)
+        return o
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): Patch {
+            val p = Patch(o.optString("name", "Patch"))
+            p.voices = o.optInt("voices", 8).coerceIn(1, 8)
+            p.glide = o.optDouble("glide", 0.0).toFloat()
+            val ns = o.optJSONArray("nodes") ?: JSONArray()
+            for (i in 0 until ns.length()) {
+                val j = ns.getJSONObject(i)
+                val d = Defs.byKey(j.optString("key")) ?: continue
+                val id = j.getInt("id")
+                val n = PNode(id, d.index, j.optBoolean("voice", d.defaultVoice), j.optDouble("x", 0.0).toFloat(), j.optDouble("y", 0.0).toFloat(),
+                    FloatArray(d.params.size) { d.params[it].def })
+                if (!d.canSwitchZone) n.voice = d.defaultVoice
+                j.optJSONObject("values")?.let { vals -> for (pd in d.params) if (vals.has(pd.name)) n.v[pd.index] = vals.getDouble(pd.name).toFloat() }
+                p.nodes.add(n)
+                p.nextId = maxOf(p.nextId, id + 1)
+            }
+            val cs = o.optJSONArray("cables") ?: JSONArray()
+            for (i in 0 until cs.length()) {
+                val j = cs.getJSONObject(i)
+                val s = p.node(j.optInt("src")) ?: continue
+                val d = p.node(j.optInt("dst")) ?: continue
+                val so = s.def.outs.indexOf(j.optString("out"))
+                val di = d.def.ins.indexOfFirst { it.name == j.optString("in") }
+                if (so >= 0 && di >= 0) p.connect(s.id, so, d.id, di)
+            }
+            val q = o.optJSONArray("quick") ?: JSONArray()
+            for (i in 0 until q.length()) {
+                val j = q.getJSONObject(i)
+                val n = p.node(j.optInt("node")) ?: continue
+                val pi = n.def.params.indexOfFirst { it.name == j.optString("param") }
+                if (pi >= 0) p.quick.add(Quick(n.id, pi))
+            }
+            return p
+        }
+
+        fun blank(): Patch {
+            val p = Patch("Empty")
+            p.add("touch", 40f, 120f)
+            p.add("output", 900f, 120f)
+            return p
+        }
+    }
+}
+
+// ====================================================================== play grid settings
+class PlaySettings {
+    var root = 0
+    var octave = 3
+    var scale = 1
+    var custom: Scale? = null
+    var cols = 6
+    var rows = 4
+    var rowStep = 3
+    var slide = 0              // 0 lock to cell, 1 glide pitch, 2 retrigger
+    var tilt = false
+    var touchVel = true
+    var pressSens = 0.5f
+    var dubMode = false        // tape pads on the Play page: tapping a playing loop overdubs instead of muting
+
+    val currentScale: Scale get() = if (scale < 0) (custom ?: Scale.all[0]) else Scale.all[scale.coerceIn(0, Scale.all.size - 1)]
+
+    fun toJson() = JSONObject().apply {
+        put("root", root); put("octave", octave); put("scale", scale); put("cols", cols); put("rows", rows)
+        put("rowStep", rowStep); put("slide", slide); put("tilt", tilt); put("touchVel", touchVel); put("pressSens", pressSens.toDouble())
+        put("dubMode", dubMode)
+        custom?.let { put("custom", it.toJson()) }
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = PlaySettings().apply {
+            root = o.optInt("root", 0); octave = o.optInt("octave", 3); scale = o.optInt("scale", 1)
+            cols = o.optInt("cols", 6); rows = o.optInt("rows", 4); rowStep = o.optInt("rowStep", 3)
+            slide = o.optInt("slide", 0); tilt = o.optBoolean("tilt", false); touchVel = o.optBoolean("touchVel", true)
+            pressSens = o.optDouble("pressSens", 0.5).toFloat(); dubMode = o.optBoolean("dubMode", false)
+            custom = o.optJSONObject("custom")?.let { Scale.fromJson(it) }
+            if (scale < 0 && custom == null) scale = 1
+        }
+    }
+}
+
+// ====================================================================== tape settings (the audio itself is saved separately)
+class TapeSettings {
+    val g = floatArrayOf(0f, 120f, 2f, 0f, 2f, 0f, 0.2f, 0.15f, 0.2f, 0.1f, 0.8f, 1f, 1f)
+    val slot = Array(T.SLOTS) { floatArrayOf(0.8f, 0.5f, 0f, 0f, 1f, 0f, 1f, 2f, 0.1f, 0f, 1f) }
+    var inputOn = false
+
+    fun setG(p: Int, v: Float) { g[p] = v; Native.tapeParam(p, v) }
+    fun setS(s: Int, p: Int, v: Float) { slot[s][p] = v; Native.slotParam(s, p, v) }
+    fun sendAll() {
+        for (i in g.indices) Native.tapeParam(i, g[i])
+        for (s in 0 until T.SLOTS) for (p in 0 until T.SP_COUNT) Native.slotParam(s, p, slot[s][p])
+    }
+
+    fun toJson() = JSONObject().apply {
+        put("g", JSONArray().apply { g.forEach { put(it.toDouble()) } })
+        put("slots", JSONArray().apply { slot.forEach { s -> put(JSONArray().apply { s.forEach { put(it.toDouble()) } }) } })
+        put("inputOn", inputOn)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = TapeSettings().apply {
+            o.optJSONArray("g")?.let { a -> for (i in 0 until minOf(a.length(), g.size)) g[i] = a.getDouble(i).toFloat() }
+            o.optJSONArray("slots")?.let { a ->
+                for (s in 0 until minOf(a.length(), T.SLOTS)) {
+                    val b = a.getJSONArray(s)
+                    for (i in 0 until minOf(b.length(), T.SP_COUNT)) slot[s][i] = b.getDouble(i).toFloat()
+                }
+            }
+            inputOn = o.optBoolean("inputOn", false)
+        }
+    }
+}

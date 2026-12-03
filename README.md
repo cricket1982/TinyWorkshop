@@ -1,0 +1,84 @@
+# TinyWorkshop
+
+Build your own synth voice from modules, play it from a touch grid, and record what you play onto a pseudo tape machine.
+For Android tablets (landscape). TinyWorkshop combines the patching from TinyRack, the touch grid from TinyTerra, and a loop recorder.
+
+## Pages
+
+- **PLAY**: the TinyTerra grid. Every finger is a voice and sends its own pitch, gate, velocity, X, Y, pressure and slide. The page has up to six knobs from your patch and a row of tape pads.
+- **PATCH**: the modular editor. Pan with one finger and zoom with two.
+  - Drag from an output (right side) to an input (left side) to connect them.
+  - Drag a plugged input away to move or unplug its cable.
+  - Hold a title bar or a port for its menu.
+- **TAPE**: the loop recorder. It has transport, tempo, tape character, and one lane per loop with its waveform, trim handles, speed, reverse, volume and pan.
+
+## Polyphony: the voice zone
+
+A patch is a template for one voice. Each module runs in one of two zones:
+
+- **V (voice):** one copy per finger. Oscillators, envelopes and filters usually go here.
+- **G (global):** one copy shared by all voices. Effects, clocks and slow LFOs usually go here.
+
+To move a module between zones, tap the V/G badge in its title bar.
+
+When a voice module feeds a global one, the voices are added together. The editor marks these cables as dashed lines with a Σ on them. A global module feeding a voice module sends the same signal to every voice.
+
+In the voice zone, inputs that you haven't patched fall back to useful defaults:
+
+- **V/Oct** follows the note's pitch.
+- **Gate** follows the finger.
+- **The Low Pass Gate** opens with the note.
+- **The String core** plucks once per note.
+
+So the basic poly voice is just VCO → Filter → Env + VCA → Output. Set the number of voices (1 = mono legato) and the glide on the Patch page.
+
+## Modules
+
+| | |
+|---|---|
+| Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Noise |
+| Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
+| Process | Filter (LP/BP/HP/notch), Low Pass Gate, VCA, Mixer, Wavefolder, Ring Mod, Drive + Crush, Comb, Crossfade, Pan |
+| FX | Tape Delay, Reverb |
+| I/O | Audio In, Tape Out (plays a loop into the patch), Output |
+
+Some inputs are CV inputs, shown with a violet ring. When you patch one, a depth knob (±) appears on the module.
+
+## Tape
+
+There are eight loop slots. The loop length comes from one of two grids, which you switch between on the Tape page:
+
+- **Free loop:** the first recording sets the loop length. Tap REC to start and tap it again to stop. The tempo is worked out from the length, so synced LFOs and delays follow your loop.
+- **Tempo grid:** loops are a set number of bars at the chosen bpm.
+
+Recording works like this:
+
+- **REC** records exactly one loop and then plays it back. Each slot can be ¼, ½, 1, 2 or 4 loops long.
+- **DUB** layers new sound on top. *Dub keeps* sets how much of the old layer survives each pass.
+- **Undo** (in a lane's menu) goes back one step.
+- **Sources:** you can record the synth, the audio input, both, or everything. *Everything* resamples the other loops too, so you can bounce them down.
+
+Editing:
+
+- Trim a loop with the handles.
+- Drag the middle of a waveform to slide the loop in time.
+- Use ½× or 2× speed and reverse.
+- From a lane's menu you can normalize, copy to another slot, export a WAV, or import a WAV (up to 30 s).
+
+Tape character settings (wow, flutter, saturation and age) apply to playback.
+
+Loops are saved automatically and come back when the app restarts.
+
+The audio input needs the microphone permission. A USB interface works too. Each lane's menu can send a loop only into the patch, through a Tape Out module, so you can mangle it.
+
+## Building
+
+Open the folder in Android Studio and run it. Builds also run on GitHub Actions: push a tag like `v0.1` and the APK is attached to a release.
+
+For GitHub builds to install over your Android Studio build, add the same signing secrets as TinyTerra (`SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`). Without them, CI signs with a temporary key.
+
+`test/render.cpp` is a desktop check of the engine. It builds patches, randomly patches every module in both zones, and records and overdubs tape loops:
+
+```
+g++ -std=c++17 -O2 -I app/src/main/cpp test/render.cpp app/src/main/cpp/engine.cpp app/src/main/cpp/modules.cpp -o test/render && ./test/render
+```
