@@ -291,7 +291,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
                     }
                 }
                 longTask = task
-                w.handler.postDelayed(task, 550)
+                w.uiHandler.postDelayed(task, 550)
                 return true
             }
             val h = headerAt(x, y)
@@ -301,7 +301,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
                 patch.nodes.remove(h); patch.nodes.add(h)   // bring to front
                 val task = Runnable { if (!moveMoved && moveNode === h) { moveNode = null; movePid = -1; moduleMenu(h); w.invalidate() } }
                 longTask = task
-                w.handler.postDelayed(task, 500)
+                w.uiHandler.postDelayed(task, 500)
                 return true
             }
         }
@@ -372,7 +372,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
         cableDrag = null; cablePid = -1; moveNode = null; movePid = -1; pans.clear()
     }
 
-    private fun cancelLong() { longTask?.let { w.handler.removeCallbacks(it) }; longTask = null }
+    private fun cancelLong() { longTask?.let { w.uiHandler.removeCallbacks(it) }; longTask = null }
 
     private fun zoomAt(x: Float, y: Float, nz: Float) {
         val z2 = nz.coerceIn(0.3f, 2.2f)

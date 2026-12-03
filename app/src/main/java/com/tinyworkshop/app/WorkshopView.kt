@@ -76,7 +76,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
     private val ctls = ArrayList<Ctl>()
     private val drags = HashMap<Int, Drag>()
     private val owned = HashSet<Int>()
-    val handler = Handler(Looper.getMainLooper())
+    val uiHandler = Handler(Looper.getMainLooper())
     private var lastTapCtl: RectF? = null
     private var lastTapTime = 0L
     private var zMin = -1f
@@ -289,7 +289,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
     private fun releaseTouches() {
         for (pid in owned) pages[page].up(pid, -1f, -1f)
         owned.clear()
-        for (d in drags.values) d.longTask?.let { handler.removeCallbacks(it) }
+        for (d in drags.values) d.longTask?.let { uiHandler.removeCallbacks(it) }
         drags.clear()
         pages[page].cancel()
     }
@@ -315,7 +315,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
                         c.long?.let { l ->
                             val task = Runnable { if (!d.moved) { d.longDone = true; l(); invalidate() } }
                             d.longTask = task
-                            handler.postDelayed(task, 500)
+                            uiHandler.postDelayed(task, 500)
                         }
                         drags[pid] = d
                     } else if (y > 56 * u && pg.down(pid, x, y, pressure(e, i))) owned.add(pid)
@@ -329,7 +329,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
                     val d = drags[pid] ?: continue
                     if (!d.moved && hypot(x - d.x0, y - d.y0) > 10 * u) {
                         d.moved = true
-                        d.longTask?.let { handler.removeCallbacks(it) }
+                        d.longTask?.let { uiHandler.removeCallbacks(it) }
                     }
                     val set = d.ctl.set
                     if (d.moved && set != null && !d.longDone) {
@@ -346,7 +346,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
                 val pid = e.getPointerId(i)
                 if (owned.remove(pid)) pg.up(pid, e.getX(i), e.getY(i))
                 drags.remove(pid)?.let { d ->
-                    d.longTask?.let { handler.removeCallbacks(it) }
+                    d.longTask?.let { uiHandler.removeCallbacks(it) }
                     if (d.moved) d.ctl.end?.invoke()
                     if (!d.moved && !d.longDone) {
                         val now = SystemClock.uptimeMillis()
