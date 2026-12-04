@@ -18,6 +18,8 @@ struct Node {
     std::atomic<float> target[MAX_PARAM];
     float pv[MAX_PARAM] = {0};
     int nParams = 0;
+    std::atomic<SampleData *> sample{nullptr};
+    ~Node() { delete sample.load(); }
 };
 
 enum ConnMode { C_NONE = 0, C_SAME, C_G2V, C_V2G };
@@ -50,6 +52,8 @@ public:
     // the whole graph at once: node ids/types/zones (1 = voice) and cables as (dstId, dstIn, srcId, srcOut) quads
     void setGraph(int n, const int *ids, const int *types, const int *zones, int nCables, const int *cables);
     void setParam(int nodeId, int p, float v);
+    // give a Sampler node its audio (UI thread); the old sample is freed a little later
+    void setSample(int nodeId, const float *L, const float *R, int n, float sampleRate);
     void setVoices(int n) { voiceCount.store(std::max(1, std::min(MAX_VOICES, n))); }
     void setGlide(float s) { glide.store(s); }
     void noteOn(int id, float pitch, float vel, float x, float y, float z) { push({Event::ON, id, pitch, vel, x, y, z, 0}); }
@@ -84,6 +88,7 @@ private:
     std::atomic<int> liveGen{0};
     Plan *cur = nullptr;
     void collect();
+    std::vector<std::pair<double, SampleData *>> oldSamples;   // (time retired, sample)
     Node *makeNode(int id, int type, bool voice);
 
     // voices

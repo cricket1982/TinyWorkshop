@@ -162,6 +162,8 @@ int main() {
         (void)touch;
         g.send(e);
         e.setParam(core, 0, 3);   // string
+        e.setTapeParam(TP_COUNTIN, 0);
+        e.setTapeParam(TP_QUANT, 0);
         std::vector<float> o;
         e.tapeCmd(TC_REC, 0);
         run(e, o, sr, 2.f, true);
@@ -208,7 +210,7 @@ int main() {
         g.cable(seq, 0, vco, 0); g.cable(seq, 1, env, 0); g.cable(vco, 3, env, 2);
         g.cable(env, 2, dl, 0); g.cable(dl, 0, out, 0); g.cable(dl, 1, out, 1);
         g.send(e);
-        e.setTapeParam(TP_MODE, 1); e.setTapeParam(TP_BPM, 100); e.setTapeParam(TP_BARS, 1);
+        e.setTapeParam(TP_MODE, 1); e.setTapeParam(TP_BPM, 100); e.setTapeParam(TP_BARS, 1); e.setTapeParam(TP_COUNTIN, 0);
         e.setParam(dl, 1, 2);
         e.tapeCmd(TC_REC, 2);
         std::vector<float> o;
@@ -219,6 +221,80 @@ int main() {
         if (std::fabs(s[6] - 2.4f) > 0.01f || (int)s[b] != T_PLAY) { printf("  <-- CHECK tempo loop\n"); fails++; }
         check("global sequencer mono synth", o, cpu);
         wav("test/out_seq.wav", o, sr);
+    }
+    // 4b. count-in, bar snapping, quantized starts on the shared grid
+    {
+        Engine e(sr);
+        G g;
+        int touch = g.add("touch"), vco = g.add("vco"), env = g.add("env"), out = g.add("output");
+        (void)touch;
+        g.cable(vco, 2, env, 2); g.cable(env, 2, out, 0);
+        g.send(e);
+        e.setTapeParam(TP_BPM, 120); e.setTapeParam(TP_COUNTIN, 1); e.setTapeParam(TP_QUANT, 2);
+        std::vector<float> o;
+        float s[Engine::STATUS_N];
+        e.tapeCmd(TC_REC, 0);
+        run(e, o, sr, 1.0f, false);
+        e.status(s);
+        printf("count-in: beats left %d, slot1 state %d (expect 4 = armed)\n", (int)s[13], (int)s[Engine::ST_SLOT0]);
+        if ((int)s[Engine::ST_SLOT0] != T_ARMED || s[13] < 1) { printf("  <-- CHECK count-in\n"); fails++; }
+        run(e, o, sr, 1.0f + 3.1f, true);   // finish the 2 s count-in, then play 3.1 s
+        e.tapeCmd(TC_REC, 0);                 // stop: should run on to 2 bars = 4 s
+        run(e, o, sr, 1.2f, false);
+        e.status(s);
+        printf("first loop with count-in: len %.3fs (expect 4.000) bpm %.1f state %d\n", s[Engine::ST_SLOT0 + 1] / sr, s[7], (int)s[Engine::ST_SLOT0]);
+        if (std::fabs(s[Engine::ST_SLOT0 + 1] / sr - 4.f) > 0.001f || std::fabs(s[7] - 120.f) > 0.01f) { printf("  <-- CHECK bar snap\n"); fails++; }
+        // second loop pressed mid-bar: waits for the bar line, then the playheads match
+        run(e, o, sr, 0.7f, false);
+        e.tapeCmd(TC_REC, 1);
+        run(e, o, sr, 0.1f, false);
+        e.status(s);
+        int st1 = (int)s[Engine::ST_SLOT0 + Engine::ST_SLOT_N];
+        printf("slot2 after pressing mid-bar: state %d (expect 4 = armed)\n", st1);
+        if (st1 != T_ARMED) { printf("  <-- CHECK quantized start\n"); fails++; }
+        run(e, o, sr, 5.5f, true);
+        e.status(s);
+        float p0 = s[Engine::ST_SLOT0 + 2], p1 = s[Engine::ST_SLOT0 + Engine::ST_SLOT_N + 2];
+        printf("playheads: slot1 %.4f slot2 %.4f (state %d)\n", p0, p1, (int)s[Engine::ST_SLOT0 + Engine::ST_SLOT_N]);
+        if (std::fabs(p0 - p1) > 0.002f || (int)s[Engine::ST_SLOT0 + Engine::ST_SLOT_N] != T_PLAY) { printf("  <-- CHECK grid sync\n"); fails++; }
+        // cancel while armed keeps the old take
+        e.tapeCmd(TC_REC, 1);
+        run(e, o, sr, 0.05f, false);
+        e.tapeCmd(TC_REC, 1);
+        run(e, o, sr, 0.05f, false);
+        e.status(s);
+        printf("re-arm then cancel: slot2 state %d len %.2fs\n", (int)s[Engine::ST_SLOT0 + Engine::ST_SLOT_N], s[Engine::ST_SLOT0 + Engine::ST_SLOT_N + 1] / sr);
+        if ((int)s[Engine::ST_SLOT0 + Engine::ST_SLOT_N] != T_PLAY) { printf("  <-- CHECK cancel\n"); fails++; }
+    }
+    // 4c. sampler and LFO level
+    {
+        Engine e(sr);
+        G g;
+        int touch = g.add("touch"), smp = g.add("sampler"), lfo = g.add("lfo", 0), out = g.add("output");
+        (void)touch;
+        g.cable(smp, 0, out, 0); g.cable(smp, 1, out, 1);
+        g.send(e);
+        std::vector<float> l(sr / 2), r(sr / 2);
+        for (int i = 0; i < (int)l.size(); i++) { l[i] = 0.5f * std::sin(kTwoPi * 261.63f * i / 44100.f); r[i] = l[i]; }
+        e.setSample(smp, l.data(), r.data(), (int)l.size(), 44100.f);
+        std::vector<float> o;
+        double cpu = run(e, o, sr, 2.f, true);
+        check("sampler (6 voices)", o, cpu);
+        e.setParam(smp, 4, 2);   // loop
+        run(e, o, sr, 2.f, true);
+        check("sampler loop", o, 0.0);
+        e.setSample(smp, nullptr, nullptr, 0, 44100.f);
+        run(e, o, sr, 0.5f, true);
+        // LFO level 0 -> silent output when patched straight out
+        G g2;
+        g2.ids = g.ids; g2.types = g.types; g2.zones = g.zones;
+        g2.cable(lfo, 0, out, 0);
+        g2.send(e);
+        e.setParam(lfo, 4, 0.f);
+        run(e, o, sr, 0.3f, false);
+        double pk = 0; for (size_t i = o.size() / 2; i < o.size(); i++) pk = std::max(pk, (double)std::fabs(o[i]));
+        printf("LFO at level 0: peak %.5f\n", pk);
+        if (pk > 0.001) { printf("  <-- CHECK LFO level\n"); fails++; }
     }
     // 5. CPU: 8 voices of a heavier patch
     {

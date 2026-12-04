@@ -80,6 +80,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (patch.nodes.isEmpty()) patch = Factory.all[0].copy()
         patch.autoZones()
         patch.sendAll()
+        sendSamples()
         tapeSet.sendAll()
         if (tapeSet.inputOn) {
             if (hasMic()) { if (!Native.setInput(true)) tapeSet.inputOn = false } else tapeSet.inputOn = false
@@ -164,6 +165,89 @@ class MainActivity : Activity(), SensorEventListener {
         dialog().setTitle(d.name).setMessage("${d.help}\n\nInputs: $ins\nOutputs: $outs\n\n$zone").setPositiveButton("OK", null).show()
     }
 
+    // ------------------------------------------------------------------ samples (Sampler module)
+    private val sampleDir by lazy { File(filesDir, "samples").apply { mkdirs() } }
+    private val peakCache = HashMap<String, FloatArray>()
+    private var pendingSampleNode = -1
+
+    fun samplePeaks(n: PNode): FloatArray? = n.sampleFile?.let { peakCache[it] }
+
+    fun sampleMenu(n: PNode) {
+        val items = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        items.add("Load WAV…"); acts.add {
+            pendingSampleNode = n.id
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "audio/*" }
+            try { startActivityForResult(i, REQ_SAMPLE) } catch (e: Exception) { toast("No file picker available") }
+        }
+        val loops = (0 until T.SLOTS).filter { status[St.SLOT0 + it * St.SLOT_N].toInt() == T.PLAY }
+        if (loops.isNotEmpty()) { items.add("Use a tape loop…"); acts.add {
+            pick("Which loop?", loops.map { "Loop ${it + 1}" }) { i ->
+                val (l, r) = readSlot(loops[i]) ?: return@pick
+                storeSample(n, "Tape loop ${loops[i] + 1}", l, r, Native.sampleRate())
+            }
+        } }
+        if (n.sampleFile != null) { items.add("Remove sample"); acts.add {
+            n.sampleFile = null; n.sampleName = null
+            Native.setSample(n.id, null, null, 0, Native.sampleRate())
+        } }
+        pick("Sampler ${n.id}", items) { acts[it]() }
+    }
+
+    private fun peaksOf(l: FloatArray, r: FloatArray): FloatArray {
+        val bins = 300
+        val pk = FloatArray(bins * 2)
+        if (l.isEmpty()) return pk
+        for (i in l.indices) {
+            val b = (i.toLong() * bins / l.size).toInt()
+            val v = (l[i] + r[i]) * 0.5f
+            if (v > pk[b * 2]) pk[b * 2] = v
+            if (-v > pk[b * 2 + 1]) pk[b * 2 + 1] = -v
+        }
+        return pk
+    }
+
+    /** save the audio in the app's samples folder, then give it to the node */
+    private fun storeSample(n: PNode, name: String, l: FloatArray, r: FloatArray, sr: Int) {
+        thread {
+            try {
+                val file = "s${System.currentTimeMillis()}.raw"
+                DataOutputStream(File(sampleDir, file).outputStream().buffered(1 shl 16)).use { o ->
+                    o.writeInt(sr); o.writeInt(l.size)
+                    for (v in l) o.writeFloat(v)
+                    for (v in r) o.writeFloat(v)
+                }
+                val pk = peaksOf(l, r)
+                ui.post {
+                    peakCache[file] = pk
+                    n.sampleFile = file; n.sampleName = name
+                    Native.setSample(n.id, l, r, l.size, sr)
+                    view.invalidate()
+                }
+            } catch (e: Exception) { ui.post { toast("Couldn't store the sample: ${e.message}") } }
+        }
+    }
+
+    /** load a node's sample from its file into the engine (background) */
+    fun sendSample(n: PNode) {
+        val file = n.sampleFile ?: return
+        val id = n.id
+        thread {
+            try {
+                DataInputStream(File(sampleDir, file).inputStream().buffered(1 shl 16)).use { inp ->
+                    val sr = inp.readInt(); val len = inp.readInt()
+                    val l = FloatArray(len); val r = FloatArray(len)
+                    for (i in 0 until len) l[i] = inp.readFloat()
+                    for (i in 0 until len) r[i] = inp.readFloat()
+                    val pk = peaksOf(l, r)
+                    ui.post { peakCache[file] = pk; Native.setSample(id, l, r, len, sr); view.invalidate() }
+                }
+            } catch (e: Exception) { ui.post { toast("Sample missing for Sampler $id") } }
+        }
+    }
+
+    private fun sendSamples() { for (n in patch.nodes) if (n.sampleFile != null) sendSample(n) }
+
     // ------------------------------------------------------------------ dialogs
     private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
 
@@ -194,6 +278,7 @@ class MainActivity : Activity(), SensorEventListener {
         patch = p.copy()
         patch.autoZones()
         patch.sendAll()
+        sendSamples()
         view.patchPage.refit()
         view.invalidate()
     }
@@ -279,7 +364,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun copySlot(from: Int, to: Int) {
         val (l, r) = readSlot(from) ?: return
         for (p in 0 until T.SP_COUNT) tapeSet.setS(to, p, tapeSet.slot[from][p])
-        Native.tapeFill(to, l, r, l.size, status[St.SLOT0 + from * St.SLOT_N + St.S_PHASE])
+        Native.tapeFill(to, l, r, l.size, -1f)
         slotVersion[to]++
         toast("Copied loop ${from + 1} to slot ${to + 1}")
     }
@@ -290,7 +375,7 @@ class MainActivity : Activity(), SensorEventListener {
         for (i in l.indices) pk = maxOf(pk, abs(l[i]), abs(r[i]))
         val g = 0.9f / pk
         for (i in l.indices) { l[i] *= g; r[i] *= g }
-        Native.tapeFill(k, l, r, l.size, status[St.SLOT0 + k * St.SLOT_N + St.S_PHASE])
+        Native.tapeFill(k, l, r, l.size, -1f)
         slotVersion[k]++
         toast("Loop ${k + 1}: %+.1f dB".format(20 * kotlin.math.log10(g)))
     }
@@ -385,7 +470,7 @@ class MainActivity : Activity(), SensorEventListener {
                     val cap = Native.tapeCapacity()
                     val rl = Wav.resample(l, sr, Native.sampleRate(), cap)
                     val rr = Wav.resample(r, sr, Native.sampleRate(), cap)
-                    Native.tapeFill(k, rl, rr, rl.size, m.optDouble("phase", 0.0).toFloat())
+                    Native.tapeFill(k, rl, rr, rl.size, -1f)   // every loop sits on the shared grid
                     savedVersion[k] = slotVersion[k]
                 }
             } catch (_: Exception) {}
@@ -430,6 +515,19 @@ class MainActivity : Activity(), SensorEventListener {
                 playSet.scale = -1
                 toast("Loaded ${sc.name} (${sc.size} notes)")
             } catch (e: Exception) { toast("Not a Scala file: ${e.message}") }
+            REQ_SAMPLE -> {
+                val n = patch.node(pendingSampleNode) ?: return
+                val name = (uri.lastPathSegment ?: "sample").substringAfterLast('/').substringAfterLast(':')
+                thread {
+                    try {
+                        val a = contentResolver.openInputStream(uri)!!.use { Wav.read(it) }
+                        val max = a.sr * 60
+                        val l = if (a.l.size > max) a.l.copyOf(max) else a.l
+                        val r = if (a.r.size > max) a.r.copyOf(max) else a.r
+                        ui.post { storeSample(n, name, l, r, a.sr); if (a.l.size > max) toast("Sample cut to 60 s") }
+                    } catch (e: Exception) { ui.post { toast("Couldn't read that file: ${e.message}") } }
+                }
+            }
             REQ_EXPORT -> {
                 val k = pendingSlot
                 val (l, r) = renderRegion(k) ?: run { toast("Nothing to export"); return }
@@ -450,7 +548,7 @@ class MainActivity : Activity(), SensorEventListener {
                         val r = Wav.resample(a.r, a.sr, Native.sampleRate(), cap)
                         ui.post {
                             tapeSet.setS(k, T.START, 0f); tapeSet.setS(k, T.END, 1f); tapeSet.setS(k, T.NUDGE, 0f)
-                            Native.tapeFill(k, l, r, l.size, 0f)
+                            Native.tapeFill(k, l, r, l.size, -1f)
                             slotVersion[k]++
                             val cut = a.l.size.toLong() * Native.sampleRate() / a.sr > cap
                             toast(if (cut) "Loaded (cut to 30 s)" else "Loaded into slot ${k + 1}")
@@ -502,6 +600,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     companion object {
-        const val REQ_SCALA = 42; const val REQ_EXPORT = 43; const val REQ_IMPORT = 44; const val REQ_MIC = 45
+        const val REQ_SCALA = 42; const val REQ_EXPORT = 43; const val REQ_IMPORT = 44; const val REQ_MIC = 45; const val REQ_SAMPLE = 46
     }
 }

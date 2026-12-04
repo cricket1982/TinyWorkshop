@@ -1,6 +1,11 @@
 // TinyWorkshop - module base class and the per-sample context modules see
 #pragma once
 #include "moddef.h"
+#include <atomic>
+#include <vector>
+
+// audio loaded into a Sampler module (owned by its node, swapped atomically)
+struct SampleData { std::vector<float> l, r; int n = 0; float sr = 48000; };
 
 struct Transport {
     float bpm = 120.f;
@@ -45,6 +50,7 @@ struct Module {
     float in[MAX_IN] = {0};
     float out[MAX_OUT] = {0};
     uint32_t cmask = 0;                 // which inputs have a cable
+    std::atomic<SampleData *> *sampleRef = nullptr;   // the node's sample (Sampler)
     float sr = 48000, isr = 1.f / 48000;
 
     virtual ~Module() {}

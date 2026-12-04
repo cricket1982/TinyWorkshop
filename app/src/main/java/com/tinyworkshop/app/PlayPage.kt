@@ -88,7 +88,8 @@ class PlayPage(w: WorkshopView) : Page(w) {
             w.fill.color = Col.alpha(Col.amber, 0x90)
             w.canvas.drawRect(r.left + 3 * u, r.top + 3 * u, r.left + 3 * u + (r.width() - 6 * u) * s[St.LOOP_PHASE], r.bottom - 3 * u, w.fill)
             w.text("%.2fs · %d bpm".format(s[St.LOOP_SEC], s[St.BPM].roundToInt()), r.centerX(), r.centerY() + 5 * u, 13f, Col.text, Paint.Align.CENTER)
-        } else w.text(if (s[St.DEFINING] > 0.5f) "recording first loop…" else "tap a pad to record", r.centerX(), r.centerY() + 5 * u, 12.5f, Col.sub, Paint.Align.CENTER)
+        } else w.text(if (s[St.COUNT_BEATS] > 0f) "count-in…" else if (s[St.DEFINING] > 0.5f) "recording first loop…" else "tap a pad to record",
+            r.centerX(), r.centerY() + 5 * u, 12.5f, Col.sub, Paint.Align.CENTER)
         w.ctl(r).tap = { w.page = 2 }
     }
 
@@ -99,15 +100,23 @@ class PlayPage(w: WorkshopView) : Page(w) {
         val state = s[b + St.S_STATE].toInt()
         val muted = app.tapeSet.slot[k][T.MUTE] > 0.5f
         val pulse = (SystemClock.uptimeMillis() / 250) % 2 == 0L
+        val count = s[St.COUNT_BEATS].toInt()
         val col = when (state) {
             T.REC -> if (pulse) Col.clay else Col.alpha(Col.clay, 0x90)
+            T.ARMED -> if (pulse) Col.amber else Col.alpha(Col.clay, 0x90)
             T.DUB -> Col.amber
             T.PLAY -> if (muted) Col.panel3 else Col.moss
             else -> Col.panel2
         }
         w.box(r, col, 8f)
         val tc = if (state == T.EMPTY || (state == T.PLAY && muted)) Col.sub else Col.bg
-        val label = when (state) { T.REC -> "REC"; T.DUB -> "DUB"; T.PLAY -> if (muted) "muted" else "${k + 1}"; else -> "${k + 1}" }
+        val size = if (state == T.ARMED && count > 0) size * 1.5f else size
+        val label = when (state) {
+            T.REC -> "REC"; T.DUB -> "DUB"
+            T.ARMED -> if (count > 0) "$count" else "wait"
+            T.PLAY -> if (muted) "muted" else "${k + 1}"
+            else -> "${k + 1}"
+        }
         w.textPx(label, r.centerX(), r.centerY() + size * 0.36f * u, size * u, tc, Paint.Align.CENTER, true)
         val ph = s[b + St.S_PHASE]
         if (state != T.EMPTY) {
@@ -117,7 +126,7 @@ class PlayPage(w: WorkshopView) : Page(w) {
         val c = w.ctl(r)
         c.tap = {
             when (state) {
-                T.EMPTY, T.REC -> app.tapeCmd(T.C_REC, k)
+                T.EMPTY, T.REC, T.ARMED -> app.tapeCmd(T.C_REC, k)
                 T.DUB -> app.tapeCmd(T.C_DUB, k)
                 else -> if (play.dubMode) app.tapeCmd(T.C_DUB, k) else app.tapeSet.setS(k, T.MUTE, if (muted) 0f else 1f)
             }

@@ -71,18 +71,30 @@ class TapePage(w: WorkshopView) : Page(w) {
                 it.dbl = { ts.setG(p, TapeSettings().g[p]) }
             }
         }
-        val info = w.rect(680f, y2, 590f, 78f)
+        // count-in and where new takes start
+        val ci = ts.g[T.COUNTIN] > 0.5f
+        w.button(w.rect(668f, y2, 178f, 36f), if (ci) "Count-in: 1 bar" else "Count-in: off", ci, Col.clay, 13.5f) { ts.setG(T.COUNTIN, if (ci) 0f else 1f) }
+        val qn = listOf("Start: right away", "Start: next beat", "Start: next bar", "Start: next loop")
+        w.button(w.rect(668f, y2 + 42f, 178f, 36f), qn[ts.g[T.QUANT].toInt().coerceIn(0, 3)], ts.g[T.QUANT] > 0.5f, Col.amber, 13.5f) {
+            app.pick("When a new take starts while the tape is playing",
+                listOf("Right away (still lands on the loop grid)", "On the next beat", "On the next bar", "At the top of the next loop")) { i -> ts.setG(T.QUANT, i.toFloat()) }
+        }
+        val info = w.rect(856f, y2, 414f, 78f)
         w.box(info, Col.panel, 8f)
         val have = s[St.HAVE_LOOP] > 0.5f
+        val count = s[St.COUNT_BEATS].toInt()
         val line1 = when {
-            s[St.DEFINING] > 0.5f -> "Recording the first loop… tap its REC again to set the length"
-            have -> "Loop %.2f s  ·  %.1f bpm  ·  beat %d".format(s[St.LOOP_SEC], s[St.BPM], (s[St.BEAT].toInt() % 4) + 1)
-            tempo -> "Tempo grid: loops are $bars bar${if (bars == 1) "" else "s"} at %.1f bpm".format(ts.g[T.BPM])
-            else -> "Free loop: the first recording sets the loop length (and the tempo)"
+            count > 0 -> "Count-in: $count…"
+            s[St.DEFINING] > 0.5f && ci -> "First loop: tap REC near the end, it finishes on the bar"
+            s[St.DEFINING] > 0.5f -> "Recording the first loop… tap REC again to set the length"
+            have -> "Loop %.2f s · %.1f bpm · beat %d".format(s[St.LOOP_SEC], s[St.BPM], (s[St.BEAT].toInt() % 4) + 1)
+            tempo -> "Tempo grid: $bars bar${if (bars == 1) "" else "s"} at %.1f bpm".format(ts.g[T.BPM])
+            ci -> "Free loop: count-in at %.0f bpm, length rounds to bars".format(ts.g[T.BPM])
+            else -> "Free loop: the first take sets the length and tempo"
         }
-        w.text(line1, info.left + 12 * u, info.top + 26 * u, 14f, Col.text)
-        w.text("Tap a lane's REC to record one loop (stops by itself). DUB layers on top. Hold a lane's number for undo, copy, export…",
-            info.left + 12 * u, info.top + 50 * u, 11.5f, Col.sub)
+        w.textPx(w.fit(line1, 14f * u, info.width() - 24 * u), info.left + 12 * u, info.top + 26 * u, 14f * u, Col.text)
+        w.textPx(w.fit("REC records one loop and stops. DUB layers on top. Hold a lane's number for undo, copy, export…", 11.5f * u, info.width() - 24 * u),
+            info.left + 12 * u, info.top + 50 * u, 11.5f * u, Col.sub)
         if (have) {
             w.fill.color = Col.alpha(Col.amber, 0xA0)
             w.canvas.drawRect(info.left + 12 * u, info.bottom - 12 * u, info.left + 12 * u + (info.width() - 24 * u) * s[St.LOOP_PHASE], info.bottom - 8 * u, w.fill)
@@ -104,7 +116,7 @@ class TapePage(w: WorkshopView) : Page(w) {
         val bh = (h - 12f) / 2f
         val r1 = y + 4f; val r2 = y + 8f + bh
         // row 1: rec / dub / mute
-        w.button(w.rect(72f, r1, 64f, bh), "REC", state == T.REC, Col.clay, 12.5f) { app.tapeCmd(T.C_REC, k) }
+        w.button(w.rect(72f, r1, 64f, bh), if (state == T.ARMED) "wait…" else "REC", state == T.REC || state == T.ARMED, Col.clay, 12.5f) { app.tapeCmd(T.C_REC, k) }
         w.button(w.rect(140f, r1, 64f, bh), "DUB", state == T.DUB, Col.amber, 12.5f) {
             if (state == T.EMPTY) app.toast("Record something first") else app.tapeCmd(T.C_DUB, k)
         }
@@ -126,7 +138,11 @@ class TapePage(w: WorkshopView) : Page(w) {
         val wr = w.rect(280f, y + 4f, 790f, h - 8f)
         w.box(wr, Col.well, 6f)
         val len = s[b + St.S_LEN].toInt()
-        if (state == T.REC) {
+        if (state == T.ARMED) {
+            val count = s[St.COUNT_BEATS].toInt()
+            w.text(if (count > 0) "count-in… $count" else "starts on the next ${listOf("beat", "beat", "bar", "loop")[ts.g[T.QUANT].toInt().coerceIn(0, 3)]} (tap REC to cancel)",
+                wr.left + 12 * u, wr.centerY() + 5 * u, 14f, Col.amber)
+        } else if (state == T.REC) {
             val prog = s[b + St.S_PHASE]
             w.fill.color = Col.alpha(Col.clay, 0x50)
             if (s[b + St.S_DEFINING] > 0.5f) {

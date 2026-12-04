@@ -5,7 +5,7 @@
 #include <atomic>
 #include <memory>
 
-enum TapeState { T_EMPTY = 0, T_REC, T_PLAY, T_DUB };
+enum TapeState { T_EMPTY = 0, T_REC, T_PLAY, T_DUB, T_ARMED };
 
 // UI -> audio parameters per slot
 enum SlotParam { SP_VOL = 0, SP_PAN, SP_MUTE, SP_REV, SP_SPEED, SP_START, SP_END, SP_MULT, SP_FADE, SP_NUDGE, SP_MAIN, SP_COUNT };
@@ -21,6 +21,8 @@ enum TapeParam {
     TP_VOLUME,     // tape playback level
     TP_DUBFB,      // how much of the old loop survives each overdub pass
     TP_INGAIN,     // input gain
+    TP_COUNTIN,    // one bar of clicks before recording when the tape is stopped (and before the first free loop)
+    TP_QUANT,      // when a new recording starts while playing: 0 now, 1 next beat, 2 next bar, 3 next loop
     TP_COUNT
 };
 
@@ -40,8 +42,10 @@ struct TapeSlot {
     int state = T_EMPTY, len = 0;
     int undoState = T_EMPTY, undoLen = 0;
     bool hasUndo = false, defining = false;
-    int64_t anchor = 0;
+    int64_t anchor = 0;     // 0 = on the shared loop grid (every playhead lines up)
     int written = 0;
+    int64_t armAt = -1;     // T_ARMED: transport position where recording starts (-1 = after the count-in)
+    int snapTo = 0;         // first free loop with count-in: keep recording to this many frames (whole bars)
     float lp[2] = {0, 0};
     float level = 0;
 
@@ -67,13 +71,16 @@ public:
     int64_t pos = 0;
     int masterLen = 0;      // frames; 0 = not set yet (free mode before the first loop)
     float bpmEff = 120.f;
+    float freeBpm = 0;      // free mode: the count-in tempo the first loop was played to (0 = work it out from the length)
+    int countLeft = 0, countTotal = 0, countSlot = -1;
+    float countBpm = 120.f;
 
     // outputs this sample
     float mixL = 0, mixR = 0, clickOut = 0;
     float outs[TAPE_SLOTS * 2] = {0}, phases[TAPE_SLOTS] = {0}, ons[TAPE_SLOTS] = {0};
 
     Tape() {
-        const float d[TP_COUNT] = {0.f, 120.f, 2.f, 0.f, 2.f, 0.f, 0.2f, 0.15f, 0.2f, 0.1f, 0.8f, 1.f, 1.f};
+        const float d[TP_COUNT] = {0.f, 120.f, 2.f, 0.f, 2.f, 0.f, 0.2f, 0.15f, 0.2f, 0.1f, 0.8f, 1.f, 1.f, 1.f, 2.f};
         for (int i = 0; i < TP_COUNT; i++) prm[i].store(d[i]);
     }
     float P(int i) const { return prm[i].load(std::memory_order_relaxed); }
@@ -111,8 +118,23 @@ public:
         return masterLen;
     }
     bool anyContent() const {
-        for (const auto &t : slot) if (t.state != T_EMPTY) return true;
+        for (const auto &t : slot) if (t.state != T_EMPTY && t.state != T_ARMED) return true;
         return false;
+    }
+    int barFrames(float bpm) const { return std::max(64, (int)std::lround(4.f * 60.f / clampf(bpm, 30.f, 300.f) * sr)); }
+
+    void startCountIn(int i, float bpm) {
+        countBpm = clampf(bpm, 30.f, 300.f);
+        countTotal = countLeft = barFrames(countBpm);
+        countSlot = i;
+    }
+
+    // recording begins now (the UI thread already copied the old take into undo and cleared buf)
+    void beginRec(TapeSlot &t) {
+        t.state = T_REC;
+        t.written = 0;
+        t.armAt = -1;
+        if (t.defining) { pos = 0; t.anchor = 0; }
     }
 
     // the UI thread has already copied the old audio into undo and cleared buf (snapshot)
@@ -121,30 +143,77 @@ public:
         if (!t.buf[0]) return;
         if (t.state == T_REC) { stopRec(i); return; }
         if (t.state == T_DUB) { t.state = T_PLAY; return; }
+        if (t.state == T_ARMED) { cancelArm(i); return; }
         for (int k = 0; k < TAPE_SLOTS; k++)
-            if (k != i && slot[k].defining) return;   // wait until the first loop has a length
+            if (k != i && (slot[k].defining || (countLeft > 0 && countSlot == k))) return;   // wait for the first loop / count-in
         int oldState = t.state, oldLen = t.len;
-        int ml = framesPerLoop();
-        if ((int)P(TP_MODE) == 0 && ml == 0) {
-            t.defining = true;      // free mode, first loop: record until Rec is pressed again
-            t.len = t.cap;
-        } else {
-            t.defining = false;
-            int m = std::max(0, std::min(4, (int)t.P(SP_MULT)));
-            t.len = std::min(t.cap, std::max(64, (int)std::lround(ml * kTapeMult[m])));
-        }
         t.undoState = oldState; t.undoLen = oldLen; t.hasUndo = oldState != T_EMPTY;
-        if (!playing) playing = true;
-        t.anchor = pos;
-        t.written = 0;
-        t.state = T_REC;
+        bool countIn = P(TP_COUNTIN) > 0.5f;
+        int ml = framesPerLoop();
+        t.anchor = 0;
+        t.snapTo = 0;
+        if ((int)P(TP_MODE) == 0 && ml == 0) {
+            // free mode, first loop: record until Rec is pressed again
+            t.defining = true;
+            t.len = t.cap;
+            if (countIn) { freeBpm = clampf(P(TP_BPM), 30.f, 300.f); startCountIn(i, freeBpm); t.state = T_ARMED; t.armAt = -1; }
+            else { freeBpm = 0; playing = true; beginRec(t); }
+            return;
+        }
+        t.defining = false;
+        int m = std::max(0, std::min(4, (int)t.P(SP_MULT)));
+        t.len = std::min(t.cap, std::max(64, (int)std::lround(ml * kTapeMult[m])));
+        if (!playing) {
+            // stopped: start from the top of the loop, after a count-in if wanted
+            pos = 0;
+            if (countIn) { startCountIn(i, bpmEff); t.state = T_ARMED; t.armAt = -1; }
+            else { playing = true; beginRec(t); }
+            return;
+        }
+        // playing: start on the next beat / bar / loop so the take lines up with the others
+        int q = 0;
+        switch ((int)P(TP_QUANT)) {
+        case 1: q = barFrames(bpmEff) / 4; break;
+        case 2: q = barFrames(bpmEff); break;
+        case 3: q = ml; break;
+        default: q = 0; break;
+        }
+        if (q <= 0) { beginRec(t); return; }
+        int64_t at = ((pos + q - 1) / q) * q;
+        // pressed just after the line (within 1/16 of it)? start now and keep what is played
+        if (pos - (at - q) < q / 16 && at - q >= 0) at = pos;
+        if (at <= pos) beginRec(t);
+        else { t.state = T_ARMED; t.armAt = at; }
+    }
+    // tapped again while waiting to record: put the old take back
+    void cancelArm(int i) {
+        TapeSlot &t = slot[i];
+        if (countSlot == i) { countLeft = 0; countSlot = -1; }
+        if (t.hasUndo) {
+            std::swap(t.buf[0], t.undo[0]); std::swap(t.buf[1], t.undo[1]);
+            t.state = t.undoState == T_EMPTY ? T_EMPTY : T_PLAY;
+            t.len = t.undoLen;
+        } else { t.state = T_EMPTY; t.len = 0; }
+        if (t.len <= 0) t.state = T_EMPTY;
+        t.hasUndo = false; t.undoState = T_EMPTY; t.undoLen = 0;
+        t.defining = false; t.armAt = -1; t.snapTo = 0;
+        checkEmpty();
     }
     void stopRec(int i) {
         TapeSlot &t = slot[i];
+        if (t.state == T_ARMED) { cancelArm(i); return; }
         if (t.state != T_REC) return;
         if (t.defining) {
+            if (t.written < (int)(0.05f * sr)) { t.defining = false; t.state = T_EMPTY; t.len = 0; return; }   // too short: forget it
+            if (freeBpm > 0) {
+                // played to a count-in: round to whole bars at that tempo, recording on to the bar line if needed
+                int bar = barFrames(freeBpm);
+                int bars = std::max(1, (int)std::lround((double)t.written / bar));
+                int target = std::min(t.cap, bars * bar);
+                if (target > t.written) { t.snapTo = target; return; }
+                t.written = target;
+            }
             t.defining = false;
-            if (t.written < (int)(0.05f * sr)) { t.state = T_EMPTY; t.len = 0; return; }   // too short: forget it
             t.len = t.written;
             masterLen = t.len;
         }
@@ -158,27 +227,30 @@ public:
             t.state = T_DUB;
             if (!playing) playing = true;
         } else if (t.state == T_DUB) t.state = T_PLAY;
-        else if (t.state == T_REC) stopRec(i);
+        else if (t.state == T_REC || t.state == T_ARMED) stopRec(i);
     }
     void undoSlot(int i) {
         TapeSlot &t = slot[i];
-        if (!t.hasUndo || t.state == T_REC || t.state == T_DUB) return;
+        if (!t.hasUndo || t.state == T_REC || t.state == T_DUB || t.state == T_ARMED) return;
         std::swap(t.buf[0], t.undo[0]); std::swap(t.buf[1], t.undo[1]);
         std::swap(t.state, t.undoState); std::swap(t.len, t.undoLen);
-        if (t.state == T_REC || t.state == T_DUB) t.state = T_PLAY;
+        if (t.state == T_REC || t.state == T_DUB || t.state == T_ARMED) t.state = T_PLAY;
         if (t.len <= 0) t.state = T_EMPTY;
         if (t.state != T_EMPTY && (int)P(TP_MODE) == 0 && masterLen == 0) masterLen = t.len;
         checkEmpty();
     }
     void clear(int i) {
         TapeSlot &t = slot[i];
+        if (t.state == T_ARMED) { cancelArm(i); }
+        if (countSlot == i) { countLeft = 0; countSlot = -1; }
         if (t.state != T_EMPTY) { t.undoState = t.state == T_REC ? T_EMPTY : T_PLAY; t.undoLen = t.len; }
         // clearing keeps the old audio in buf, so swap it into undo
         if (t.buf[0]) { std::swap(t.buf[0], t.undo[0]); std::swap(t.buf[1], t.undo[1]); t.hasUndo = t.undoState != T_EMPTY; }
-        t.state = T_EMPTY; t.len = 0; t.defining = false;
+        t.state = T_EMPTY; t.len = 0; t.defining = false; t.snapTo = 0;
         checkEmpty();
     }
-    // a buffer filled by the UI thread (load / copy / edit); phase = where in the loop it should be right now
+    // a buffer filled by the UI thread (load / copy / edit); phase = where in the loop it should be right now,
+    // or < 0 to sit on the shared loop grid
     void loaded(int i, int len, float phase) {
         TapeSlot &t = slot[i];
         if (!t.buf[0] || len <= 0) return;
@@ -186,34 +258,44 @@ public:
         t.state = T_PLAY;
         t.defining = false;
         if ((int)P(TP_MODE) == 0 && masterLen == 0) masterLen = t.len;
-        t.anchor = pos - (int64_t)(clamp01(phase) * t.len);
+        t.anchor = phase < 0 ? 0 : pos - (int64_t)(clamp01(phase) * t.len);
     }
     void checkEmpty() {
-        if ((int)P(TP_MODE) == 0 && !anyContent()) masterLen = 0;
+        if ((int)P(TP_MODE) == 0 && !anyContent()) { masterLen = 0; freeBpm = 0; }
     }
     void transport(int cmd) {   // 0 stop, 1 play, 2 back to start
         if (cmd == 0) {
             playing = false;
+            countLeft = 0;
             for (int i = 0; i < TAPE_SLOTS; i++) {
+                if (slot[i].state == T_ARMED) cancelArm(i);
                 if (slot[i].state == T_REC) stopRec(i);
+                if (slot[i].state == T_REC) { slot[i].snapTo = 0; slot[i].written = std::max(slot[i].written, 1); stopRecNow(i); }
                 if (slot[i].state == T_DUB) slot[i].state = T_PLAY;
             }
+            countSlot = -1;
         } else if (cmd == 1) playing = true;
-        else {
-            // jump back: keep every loop's relationship to the others
-            int64_t d = pos;
-            pos = 0;
-            for (auto &t : slot) t.anchor -= d;
-        }
+        else pos = 0;   // back to the top of the loop
+    }
+    // finish a first loop immediately (stop pressed while it was running on to the bar line)
+    void stopRecNow(int i) {
+        TapeSlot &t = slot[i];
+        t.defining = false;
+        t.len = t.written;
+        masterLen = t.len;
+        t.state = T_PLAY;
     }
     void clearAll() {
         for (int i = 0; i < TAPE_SLOTS; i++) clear(i);
         masterLen = 0;
+        freeBpm = 0;
+        countLeft = 0; countSlot = -1;
         pos = 0;
     }
 
     float tempoBpm() const {
         int mode = (int)P(TP_MODE);
+        if (mode == 0 && freeBpm > 0) return freeBpm;
         if (mode == 0 && masterLen > 0) {
             // free mode: the loop is one bar; fold the tempo into a musical range
             float b = 4.f * 60.f * sr / (float)masterLen;
@@ -284,9 +366,19 @@ public:
                 mixR += r * v * std::min(1.f, 2.f * pn);
             }
         }
-        // metronome on each beat
+        // count-in clicks, and the metronome on each beat (also while a first loop is played to a count-in)
         clickOut = 0;
-        if (playing && P(TP_CLICK) > 0.5f) {
+        bool firstWithCount = false;
+        for (const auto &t : slot) if (t.defining && t.state == T_REC && freeBpm > 0) firstWithCount = true;
+        if (countLeft > 0) {
+            double spb = 60.0 / countBpm * sr;
+            double age_ = std::fmod((double)(countTotal - countLeft), spb);
+            if (age_ < 0.03 * sr) {
+                bool first = countTotal - countLeft < spb;
+                float env = (float)(1.0 - age_ / (0.03 * sr));
+                clickOut = fsin2pi((float)(age_ / sr) * (first ? 1760.f : 1320.f)) * env * env * 0.4f;
+            }
+        } else if (playing && (P(TP_CLICK) > 0.5f || firstWithCount)) {
             double spb = 60.0 / bpmEff * sr;
             double b = (double)pos / spb;
             double fb = b - std::floor(b);
@@ -301,17 +393,25 @@ public:
 
     void write(float inL, float inR) {
         float fbk = clamp01(P(TP_DUBFB));
+        if (countLeft > 0 && --countLeft == 0 && countSlot >= 0) {
+            TapeSlot &t = slot[countSlot];
+            countSlot = -1;
+            if (t.state == T_ARMED) { pos = 0; playing = true; beginRec(t); }
+        }
         for (int i = 0; i < TAPE_SLOTS; i++) {
             TapeSlot &t = slot[i];
+            if (t.state == T_ARMED && t.armAt >= 0 && playing && pos >= t.armAt) beginRec(t);
             if (t.state == T_REC) {
-                if (t.written < t.len) {
-                    t.buf[0][t.written] = inL;
-                    t.buf[1][t.written] = inR;
-                    t.written++;
-                }
-                if (t.written >= t.len) {
-                    if (t.defining) { t.written = t.len; stopRec(i); }
-                    else t.state = T_PLAY;
+                if (t.defining) {
+                    if (t.written < t.len) { t.buf[0][t.written] = inL; t.buf[1][t.written] = inR; t.written++; }
+                    if (t.snapTo > 0 && t.written >= t.snapTo) { t.written = t.snapTo; t.snapTo = 0; stopRecNow(i); }
+                    else if (t.written >= t.len) { t.snapTo = 0; stopRecNow(i); }
+                } else {
+                    // on the loop grid: write where this loop's playhead is, for exactly one pass
+                    int64_t w = ((pos - t.anchor) % t.len + t.len) % t.len;
+                    t.buf[0][w] = inL;
+                    t.buf[1][w] = inR;
+                    if (++t.written >= t.len) t.state = T_PLAY;
                 }
                 float a = std::fabs(inL) + std::fabs(inR);
                 t.level = std::max(a * 0.5f, t.level * 0.9995f);

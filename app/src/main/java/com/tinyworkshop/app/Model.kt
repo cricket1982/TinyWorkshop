@@ -62,6 +62,9 @@ class PNode(val id: Int, val type: Int, var voice: Boolean, var x: Float, var y:
     val def get() = Defs[type]
     /** true until the user picks V or G themselves; then the app may move it to the global zone on its own */
     var autoZone = true
+    /** Sampler: file in the app's samples folder, and the name to show */
+    var sampleFile: String? = null
+    var sampleName: String? = null
 }
 
 /** modules whose unpatched inputs follow the note (pitch, gate, per-note triggers), so they mean something per voice */
@@ -160,7 +163,9 @@ class Patch(var name: String) {
             val vals = JSONObject()
             for (p in d.params) vals.put(p.name, n.v[p.index].toDouble())
             ns.put(JSONObject().apply {
-                put("id", n.id); put("key", d.key); put("voice", n.voice); put("auto", n.autoZone); put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
+                put("id", n.id); put("key", d.key); put("voice", n.voice); put("auto", n.autoZone)
+                n.sampleFile?.let { put("sample", it); put("sampleName", n.sampleName ?: it) }
+                put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
             })
         }
         o.put("nodes", ns)
@@ -193,6 +198,7 @@ class Patch(var name: String) {
                 val n = PNode(id, d.index, j.optBoolean("voice", d.defaultVoice), j.optDouble("x", 0.0).toFloat(), j.optDouble("y", 0.0).toFloat(),
                     FloatArray(d.params.size) { d.params[it].def })
                 n.autoZone = j.optBoolean("auto", true)
+                if (j.has("sample")) { n.sampleFile = j.optString("sample"); n.sampleName = j.optString("sampleName", n.sampleFile) }
                 if (!d.canSwitchZone) n.voice = d.defaultVoice
                 j.optJSONObject("values")?.let { vals -> for (pd in d.params) if (vals.has(pd.name)) n.v[pd.index] = vals.getDouble(pd.name).toFloat() }
                 p.nodes.add(n)
@@ -264,7 +270,7 @@ class PlaySettings {
 
 // ====================================================================== tape settings (the audio itself is saved separately)
 class TapeSettings {
-    val g = floatArrayOf(0f, 120f, 2f, 0f, 2f, 0f, 0.2f, 0.15f, 0.2f, 0.1f, 0.8f, 1f, 1f)
+    val g = floatArrayOf(0f, 120f, 2f, 0f, 2f, 0f, 0.2f, 0.15f, 0.2f, 0.1f, 0.8f, 1f, 1f, 1f, 2f)
     val slot = Array(T.SLOTS) { floatArrayOf(0.8f, 0.5f, 0f, 0f, 1f, 0f, 1f, 2f, 0.1f, 0f, 1f) }
     var inputOn = false
 

@@ -71,6 +71,54 @@ struct MCore : Module {
     }
 };
 
+struct MSampler : Module {
+    enum { ONESHOT, GATED, LOOP };
+    double pos = 0;
+    bool playing = false, releasing = false;
+    float env = 0;
+    int eoc = 0;
+    Edge gate;
+    void reset() override { Module::reset(); playing = false; env = 0; pos = 0; }
+    void process(const Ctx &c) override {
+        SampleData *sd = sampleRef ? sampleRef->load(std::memory_order_acquire) : nullptr;
+        out[2] = eoc > 0 ? 1.f : 0.f;
+        if (eoc > 0) eoc--;
+        int g = gate.step(gateIn(*this, 1, c));
+        if (!sd || sd->n < 32) { out[0] = out[1] = 0; playing = false; return; }
+        int mode = std::max(0, std::min(2, this->c(4)));
+        bool rev = this->c(5) == 1;
+        double N = sd->n;
+        double s0 = clamp01(n(2)) * N, s1 = clamp01(pv[3]) * N;
+        if (s1 < s0) std::swap(s0, s1);
+        if (s1 - s0 < 32) s1 = std::min(N, s0 + 32);
+        if (g > 0) { playing = true; releasing = false; pos = rev ? s1 - 1 : s0; }
+        else if (g < 0 && mode != ONESHOT) releasing = true;
+        if (!playing) { out[0] = out[1] = 0; env = 0; return; }
+        float target = releasing ? 0.f : 1.f;
+        env += (target - env) * (releasing ? 0.004f : 0.05f) * 48000.f * isr;
+        if (releasing && env < 1e-4f) { playing = false; out[0] = out[1] = 0; return; }
+        double rate = (double)sd->sr * isr * fexp2(pitchIn(*this, 0, c) + p(0) * (1.f / 12.f) + p(1) * (1.f / 1200.f));
+        // read with linear interpolation
+        int i0 = (int)pos;
+        double fr = pos - i0;
+        int i1 = std::min(sd->n - 1, i0 + 1);
+        i0 = std::max(0, std::min(sd->n - 1, i0));
+        // short fades at the region edges keep one-shots and loops click-free
+        double edge = std::min(pos - s0, s1 - pos);
+        float eg = (float)clampf((float)(edge / (0.002 * sd->sr)), 0.f, 1.f);
+        float l = (float)(sd->l[i0] + (sd->l[i1] - sd->l[i0]) * fr) * env * eg;
+        float r = (float)(sd->r[i0] + (sd->r[i1] - sd->r[i0]) * fr) * env * eg;
+        out[0] = l; out[1] = r;
+        pos += rev ? -rate : rate;
+        bool past = rev ? pos < s0 : pos >= s1;
+        if (past) {
+            eoc = (int)(0.002f * sr) + 1;
+            if (mode == LOOP) pos += rev ? (s1 - s0) : -(s1 - s0);
+            else playing = false;
+        }
+    }
+};
+
 struct MNoise : Module {
     Rng rng{nextSeed()};
     float b0 = 0, b1 = 0, b2 = 0, br = 0;
@@ -178,7 +226,10 @@ struct MLfo : Module {
         out[4] = r1;
         float s = q * q * (3.f - 2.f * q);
         out[5] = r0 + (r1 - r0) * s;
+        lvl += (p(4) - lvl) * 0.002f;
+        for (int i = 0; i < 6; i++) out[i] *= lvl;
     }
+    float lvl = 1.f;
 };
 
 struct MChaos : Module {
@@ -550,6 +601,14 @@ static std::vector<ModuleDef> build() {
         {"Out"},
         "The eight TinyTerra cores. Timbre/Colour/Shape change meaning per type. PM is audio-rate phase modulation. "
         "String is plucked on each note, or by Strike.", mk<MCore>());
+    add("sampler", "Sampler", "Source", Z_VOICE,
+        {pSemi("Tune", 24), pBip("Fine", 0.5f, -100, 100, "ct"), pLin("Start", 0.f), pLin("End", 1.f),
+         pChoice("Mode", {"One-shot", "Gated", "Loop"}), pChoice("Direction", {"Forward", "Reverse"})},
+        {in("V/Oct"), in("Gate"), in("Start", 2)},
+        {"L", "R", "EOC"},
+        "Plays a WAV file or a tape loop. Tap the waveform to load. C4 plays at the original speed; V/Oct and Gate "
+        "follow the note when unpatched. One-shot plays to the end, Gated stops on release, Loop repeats the Start-End region.",
+        mk<MSampler>());
     add("noise", "Noise", "Source", Z_VOICE, {pExp("Density", expN(40, 1, 3000), 1, 3000, "Hz")}, {},
         {"White", "Pink", "Brown", "Crackle"}, "Noise colours plus random clicks (Crackle) at Density per second.", mk<MNoise>());
 
@@ -569,10 +628,11 @@ static std::vector<ModuleDef> build() {
     add("lfo", "LFO", "Mod", Z_GLOBAL,
         {pExp("Rate", expN(1, 0.02f, 200), 0.02f, 200, "Hz"),
          pChoice("Sync", {"Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/8T", "1/16T"}),
-         pLin("Phase", 0.f), pChoice("Retrig", {"Off", "Note"})},
-        {in("Rate", 0), in("Reset")},
+         pLin("Phase", 0.f), pChoice("Retrig", {"Off", "Note"}), pLin("Level", 1.f)},
+        {in("Rate", 0), in("Reset"), in("Level", 4)},
         {"Sine", "Tri", "Saw", "Square", "Rand", "Smooth"},
-        "Bipolar LFO. Sync locks it to the tempo. In the voice zone, Retrig: Note restarts it on every note.", mk<MLfo>());
+        "Bipolar LFO with its own Level (and Level CV), so no VCA is needed to set the amount. "
+        "Sync locks it to the tempo. In the voice zone, Retrig: Note restarts it on every note.", mk<MLfo>());
     add("chaos", "Chaos", "Mod", Z_GLOBAL,
         {pChoice("Type", {"S&H", "Smooth", "Lorenz", "Logistic"}, 1), pExp("Rate", 0.3f, 0.01f, 5243, "Hz"), pLin("Character", 0.5f)},
         {in("Rate", 1), in("Char", 2)},

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <set>
 
+static double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
 static const float kSpread[MAX_VOICES] = {-0.15f, 0.15f, -0.55f, 0.55f, -0.85f, 0.85f, -0.35f, 0.35f};
 
 Engine::Engine(float s) : sr(s) {
@@ -21,6 +23,7 @@ Engine::Engine(float s) : sr(s) {
 Engine::~Engine() {
     Plan *p = pending.exchange(nullptr);
     (void)p;   // owned by `plans`
+    for (auto &o : oldSamples) delete o.second;
 }
 
 void Engine::setSampleRate(float s) {
@@ -49,6 +52,7 @@ Node *Engine::makeNode(int id, int type, bool voice) {
         Module *m = n->def->make();
         m->D = n->def;
         m->pv = n->pv;
+        m->sampleRef = &n->sample;
         m->init(sr);
         n->inst[i].reset(m);
     }
@@ -71,6 +75,7 @@ void Engine::setGraph(int n, const int *ids, const int *types, const int *zones,
         if (it != nodes.end()) {
             // keep the knob settings when a module moves between zones
             for (int p = 0; p < nn->nParams; p++) { float v = it->second->target[p].load(); nn->target[p].store(v); nn->pv[p] = v; }
+            nn->sample.store(it->second->sample.exchange(nullptr));
             graveyard.emplace_back(genCounter + 1, std::move(it->second));
             it->second.reset(nn);
         } else nodes[ids[i]].reset(nn);
@@ -147,6 +152,30 @@ void Engine::collect() {
     // a node removed in plan G is safe once the audio thread runs plan >= G
     graveyard.erase(std::remove_if(graveyard.begin(), graveyard.end(), [&](auto &g) { return g.first <= live; }), graveyard.end());
     plans.erase(std::remove_if(plans.begin(), plans.end(), [&](auto &p) { return p->gen < live && p.get() != pend; }), plans.end());
+    // a retired sample may still be read by the audio block that was running; a second is plenty
+    double t = nowSec();
+    oldSamples.erase(std::remove_if(oldSamples.begin(), oldSamples.end(), [&](auto &o) {
+        if (t - o.first < 1.0) return false;
+        delete o.second;
+        return true;
+    }), oldSamples.end());
+}
+
+void Engine::setSample(int nodeId, const float *L, const float *R, int n, float sampleRate) {
+    SampleData *d = nullptr;
+    if (n > 0) {
+        d = new SampleData();
+        d->l.assign(L, L + n);
+        d->r.assign(R ? R : L, (R ? R : L) + n);
+        d->n = n;
+        d->sr = sampleRate;
+    }
+    std::lock_guard<std::mutex> lk(uiLock);
+    auto it = nodes.find(nodeId);
+    if (it == nodes.end()) { delete d; return; }
+    SampleData *old = it->second->sample.exchange(d, std::memory_order_acq_rel);
+    if (old) oldSamples.emplace_back(nowSec(), old);
+    collect();
 }
 
 void Engine::setParam(int nodeId, int p, float v) {
@@ -163,7 +192,7 @@ void Engine::tapeCmd(int cmd, int slot, float a, float b) {
         int state = (int)st[ST_SLOT0 + slot * ST_SLOT_N].load();
         tape.ensure(slot);
         // keep the current take for Undo before it gets replaced (Rec) or layered (Dub)
-        if (cmd == TC_REC && state != T_REC && state != T_DUB) tape.snapshot(slot, true);
+        if (cmd == TC_REC && state != T_REC && state != T_DUB && state != T_ARMED) tape.snapshot(slot, true);
         if (cmd == TC_DUB && state == T_PLAY) tape.snapshot(slot, false);
     }
     push({Event::TAPE, cmd, (float)slot, a, b, 0, 0, 0});
@@ -492,6 +521,7 @@ void Engine::process(float *out, const float *inBuf, int frames) {
     for (auto &s : tape.slot) def |= s.defining;
     st[11].store(def ? 1.f : 0.f);
     st[12].store(inBuf ? 1.f : 0.f);
+    st[13].store(tape.countLeft > 0 ? (float)std::ceil(tape.countLeft / (60.0 / tape.countBpm * sr)) : 0.f);
     peak *= 0.9f; inPeak *= 0.9f;
     for (int i = 0; i < TAPE_SLOTS; i++) {
         TapeSlot &t = tape.slot[i];

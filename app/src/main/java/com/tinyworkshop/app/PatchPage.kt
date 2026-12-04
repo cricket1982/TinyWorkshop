@@ -33,7 +33,10 @@ class PatchPage(w: WorkshopView) : Page(w) {
     private val KN_W = 64f
     private val KN_H = 76f
 
-    private class Layout(val n: PNode, val x: Float, val y: Float, val w: Float, val h: Float, val params: List<Int>, val cols: Int, val leftW: Float)
+    private class Layout(val n: PNode, val x: Float, val y: Float, val w: Float, val h: Float, val params: List<Int>, val cols: Int, val leftW: Float, val top: Float)
+
+    /** extra space under the title bar (the Sampler's waveform) */
+    private val WAVE_H = 78f
 
     private fun visibleParams(n: PNode): List<Int> {
         val d = n.def
@@ -54,8 +57,9 @@ class PatchPage(w: WorkshopView) : Page(w) {
         val leftW = if (d.ins.isEmpty()) 12f else PORT_W
         val rightW = if (d.outs.isEmpty()) 12f else PORT_W
         val wd = max(190f, leftW + max(cols, 1) * KN_W + rightW)
-        val h = HEAD + max(max(d.ins.size, d.outs.size) * ROW, rows * KN_H) + 12f
-        return Layout(n, n.x, n.y, wd, h, ps, cols, leftW)
+        val top = if (d.key == "sampler") WAVE_H else 0f
+        val h = HEAD + top + max(max(d.ins.size, d.outs.size) * ROW, rows * KN_H) + 12f
+        return Layout(n, n.x, n.y, wd, h, ps, cols, leftW, top)
     }
 
     private fun sx(wx: Float) = area.left + (wx - camX) * zoom * u
@@ -63,8 +67,8 @@ class PatchPage(w: WorkshopView) : Page(w) {
     private fun wx(sx: Float) = (sx - area.left) / (zoom * u) + camX
     private fun wy(sy: Float) = (sy - area.top) / (zoom * u) + camY
 
-    private fun inPos(l: Layout, k: Int) = Pair(l.x + 12f, l.y + HEAD + ROW * k + ROW / 2)
-    private fun outPos(l: Layout, k: Int) = Pair(l.x + l.w - 12f, l.y + HEAD + ROW * k + ROW / 2)
+    private fun inPos(l: Layout, k: Int) = Pair(l.x + 12f, l.y + HEAD + l.top + ROW * k + ROW / 2)
+    private fun outPos(l: Layout, k: Int) = Pair(l.x + l.w - 12f, l.y + HEAD + l.top + ROW * k + ROW / 2)
 
     // ------------------------------------------------------------------ interaction state
     private class CableDrag(val fromOut: Boolean, val node: Int, val port: Int, var x: Float, var y: Float, val picked: Cable? = null)
@@ -146,6 +150,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
         if (d.canSwitchZone && visible(zb)) w.ctl(zb).tap = { setZone(n, !n.voice) }
 
         val ps = 10.5f * z
+        if (l.top > 0f) drawSampleView(n, RectF(sx(l.x + 8f), sy(l.y + HEAD + 4f), sx(l.x + l.w - 8f), sy(l.y + HEAD + l.top - 6f)), ps)
         // inputs
         for ((k, ip) in d.ins.withIndex()) {
             val (px, py) = inPos(l, k)
@@ -165,7 +170,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
             val col = i % max(1, l.cols)
             val row = i / max(1, l.cols)
             val cx = l.x + l.leftW + KN_W * (col + 0.5f)
-            val cy = l.y + HEAD + KN_H * row + 26f
+            val cy = l.y + HEAD + l.top + KN_H * row + 26f
             val pd = d.params[p]
             val isAtt = p >= d.nUser
             if (pd.isChoice) {
@@ -179,6 +184,33 @@ class PatchPage(w: WorkshopView) : Page(w) {
                 if (visible(kc.r)) w.wireParam(kc, n, p) else kc.r.setEmpty()
             }
         }
+    }
+
+    /** the Sampler's waveform with its Start-End region; tap it to load */
+    private fun drawSampleView(n: PNode, r: RectF, ps: Float) {
+        val z = zoom * u
+        w.fill.color = Col.well
+        w.canvas.drawRoundRect(r, 6 * z, 6 * z, w.fill)
+        val pk = app.samplePeaks(n)
+        if (pk == null) {
+            if (ps > 4.5f) w.textPx(if (n.sampleFile != null) "loading…" else "tap to load a WAV or a tape loop", r.centerX(), r.centerY() + ps * 0.4f, ps * 1.1f, Col.sub, Paint.Align.CENTER)
+        } else {
+            val bins = pk.size / 2
+            val bw = r.width() / bins
+            var mx = 0.05f
+            for (v in pk) if (v > mx) mx = v
+            val sc = (r.height() / 2 - 3 * z) / mx
+            w.fill.color = Defs.colour("Source")
+            for (i in 0 until bins) w.canvas.drawRect(r.left + i * bw, r.centerY() - pk[i * 2] * sc, r.left + i * bw + bw * 0.85f + 0.5f, r.centerY() + pk[i * 2 + 1] * sc + 1f, w.fill)
+            val si = n.def.params.indexOfFirst { it.name == "Start" }
+            val ei = n.def.params.indexOfFirst { it.name == "End" }
+            val a = min(n.v[si], n.v[ei]).coerceIn(0f, 1f); val b = max(n.v[si], n.v[ei]).coerceIn(0f, 1f)
+            w.fill.color = Col.alpha(Col.bg, 0xB0)
+            w.canvas.drawRect(r.left, r.top, r.left + r.width() * a, r.bottom, w.fill)
+            w.canvas.drawRect(r.left + r.width() * b, r.top, r.right, r.bottom, w.fill)
+            if (ps > 4.5f) w.textPx(w.fit(n.sampleName ?: "", ps, r.width() - 10 * z), r.left + 5 * z, r.top + ps * 1.2f, ps, Col.text)
+        }
+        if (visible(r)) w.ctl(r).also { it.tap = { app.sampleMenu(n) } }
     }
 
     private fun drawOnlyChoice(r: RectF) { w.fill.color = Col.panel2; w.canvas.drawRoundRect(r, 6 * u, 6 * u, w.fill) }
@@ -430,7 +462,9 @@ class PatchPage(w: WorkshopView) : Page(w) {
             items.add("Duplicate"); acts.add {
                 val m = patch.add(d.key, n.x + 30f, n.y + 30f, n.voice)
                 n.v.copyInto(m.v)
+                m.sampleFile = n.sampleFile; m.sampleName = n.sampleName
                 app.graphChanged(sendParamsOf = m)
+                app.sendSample(m)
             }
         }
         items.add("Disconnect all"); acts.add { patch.cables.removeAll { it.src == n.id || it.dst == n.id }; app.graphChanged() }

@@ -36,8 +36,8 @@ So the basic poly voice is just VCO → Filter → Env + VCA → Output. Set the
 
 | | |
 |---|---|
-| Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Noise |
-| Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
+| Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Sampler (WAV or tape loop, tap its waveform to load), Noise |
+| Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync, with its own Level), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
 | Process | Filter (LP/BP/HP/notch), Low Pass Gate, VCA, Mixer, Wavefolder, Ring Mod, Drive + Crush, Comb, Crossfade, Pan |
 | FX | Tape Delay, Reverb |
 | I/O | Audio In, Tape Out (plays a loop into the patch), Output |
@@ -50,6 +50,12 @@ There are eight loop slots. The loop length comes from one of two grids, which y
 
 - **Free loop:** the first recording sets the loop length. Tap REC to start and tap it again to stop. The tempo is worked out from the length, so synced LFOs and delays follow your loop.
 - **Tempo grid:** loops are a set number of bars at the chosen bpm.
+
+Timing:
+
+- **Count-in:** one bar of clicks before the first loop, and before any take recorded while the tape is stopped. With a count-in, the first free loop rounds to whole bars at the count-in tempo. Tap REC near the end and it finishes on the bar line.
+- **Shared grid:** every loop sits on one grid, so all the playheads line up.
+- **Start timing:** while the tape plays, a new take waits for the next beat, bar or loop (you choose). Tapping just after the line starts straight away. Tap again while it's waiting to cancel.
 
 Recording works like this:
 
