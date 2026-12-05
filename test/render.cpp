@@ -338,6 +338,43 @@ int main() {
         }
         printf("drum seq step out: %.3f\n", e.nodeOut(seq, 5));
     }
+    // 4e. Macro Osc: every model, plucked by notes, and CPU for 8 voices
+    {
+        int bad = 0;
+        for (int model = 0; model < 24; model++) {
+            Engine e(sr);
+            G g;
+            int touch = g.add("touch"), pl = g.add("plaits"), out = g.add("output");
+            (void)touch;
+            g.cable(pl, 0, out, 0); g.cable(pl, 1, out, 1);
+            g.send(e);
+            e.setParam(pl, 0, (float)model);
+            std::vector<float> o;
+            double cpu = run(e, o, sr, 1.6f, true);
+            double rms = 0; bool nan = false;
+            for (float x : o) { nan |= !std::isfinite(x); rms += x * x; }
+            rms = std::sqrt(rms / o.size());
+            if (nan || rms < 0.002) { bad++; printf("  macro osc model %2d rms %.4f %s  <-- CHECK\n", model, rms, nan ? "NaN" : ""); }
+            else printf("  macro osc model %2d rms %.3f cpu %.1f%%\n", model, rms, cpu);
+            if (model == 0) wav("test/out_plaits_va.wav", o, sr);
+            if (model == 11) wav("test/out_plaits_string.wav", o, sr);
+        }
+        fails += bad;
+        Engine e(sr);
+        G g;
+        int touch = g.add("touch"), pl = g.add("plaits"), out = g.add("output");
+        (void)touch;
+        g.cable(pl, 0, out, 0);
+        g.send(e);
+        e.setParam(pl, 0, 18.f);   // 6-op FM, the heaviest
+        e.setParam(pl, 9, 1.f);    // drone: all voices keep running
+        for (int k = 0; k < 8; k++) e.noteOn(k, 40 + k * 3, 0.8f, 0.5f, 0.5f, 0.5f);
+        std::vector<float> o((size_t)sr * 2 * 2);
+        auto t0 = std::chrono::steady_clock::now();
+        for (int pos = 0; pos + 192 <= sr * 2; pos += 192) e.process(&o[pos * 2], nullptr, 192);
+        double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        check("macro osc 6-op FM x 8 voices", o, secs / 2.0 * 100.0);
+    }
     // 5. CPU: 8 voices of a heavier patch
     {
         Engine e(sr);

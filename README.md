@@ -41,7 +41,7 @@ So the basic poly voice is just VCO → Filter → Env + VCA → Output. Set the
 
 | | |
 |---|---|
-| Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Sampler (WAV or tape loop, tap its waveform to load), Noise |
+| Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Sampler (WAV or tape loop, tap its waveform to load), Macro Osc (Mutable Instruments Plaits, all 24 models), Noise |
 | Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync, with its own Level), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
 | Process | Filter (LP/BP/HP/notch), Low Pass Gate, VCA, Mixer, Wavefolder, Ring Mod, Drive + Crush, Comb, Crossfade, Pan |
 | Drums | Drum (kick, snare, hats, clap, tom, rim, cowbell), Drum Seq (4 tracks + accent, 16 steps, swing, probability) |
@@ -89,8 +89,13 @@ Open the folder in Android Studio and run it. Builds also run on GitHub Actions:
 
 For GitHub builds to install over your Android Studio build, add the same signing secrets as TinyTerra (`SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`). Without them, CI signs with a temporary key.
 
+## Credits
+
+The Macro Osc module is Mutable Instruments Plaits by Emilie Gillet (MIT licence), in `app/src/main/cpp/third_party/mi`.
+
 `test/render.cpp` is a desktop check of the engine. It builds patches, randomly patches every module in both zones, and records and overdubs tape loops:
 
 ```
-g++ -std=c++17 -O2 -I app/src/main/cpp test/render.cpp app/src/main/cpp/engine.cpp app/src/main/cpp/modules.cpp -o test/render && ./test/render
+MI=app/src/main/cpp/third_party/mi
+g++ -std=c++17 -O2 -DTEST -w -I app/src/main/cpp -I $MI test/render.cpp app/src/main/cpp/engine.cpp app/src/main/cpp/modules.cpp app/src/main/cpp/plaits_module.cpp $(find $MI -name '*.cc') -o test/render && ./test/render
 ```

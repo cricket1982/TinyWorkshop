@@ -722,6 +722,8 @@ struct MDrumSeq : Module {
     }
 };
 
+Module *makePlaits();   // plaits_module.cpp
+
 // ================================================================== registry
 template <class T> static std::function<Module *()> mk() { return []() -> Module * { return new T(); }; }
 
@@ -764,6 +766,18 @@ static std::vector<ModuleDef> build() {
         "Plays a WAV file or a tape loop. Tap the waveform to load. C4 plays at the original speed; V/Oct and Gate "
         "follow the note when unpatched. One-shot plays to the end, Gated stops on release, Loop repeats the Start-End region.",
         mk<MSampler>());
+    add("plaits", "Macro Osc", "Source", Z_VOICE,
+        {pChoice("Model", {"Virtual analog", "Waveshaper", "2-op FM", "Granular formant", "Harmonic", "Wavetable", "Chords", "Speech",
+                           "Swarm", "Noise", "Particles", "String", "Modal", "Bass drum", "Snare drum", "Hi-hat",
+                           "VA + filter", "Phase distortion", "6-op FM 1", "6-op FM 2", "6-op FM 3", "Wave terrain", "String machine", "Chiptune"}),
+         pSemi("Tune", 24), pBip("Fine", 0.5f, -100, 100, "ct"), pLin("Harmonics", 0.5f), pLin("Timbre", 0.5f), pLin("Morph", 0.5f),
+         pBip("FM amt", 0.5f), pLin("Decay", 0.5f), pLin("LPG colour", 0.5f), pChoice("Envelope", {"Plucked", "Drone"})},
+        {in("V/Oct"), in("FM"), in("Harmonics", 3), in("Timbre", 4), in("Morph", 5), in("Trig"), in("Level")},
+        {"Out", "Aux"},
+        "Mutable Instruments Plaits: 24 synthesis models from analogue and FM to speech, physical models and drums. "
+        "Harmonics, Timbre and Morph change meaning per model. Plucked: each note strikes Plaits' low pass gate (Decay, LPG colour); "
+        "Drone: it plays continuously, so put an Env + VCA after it. Aux is each model's alternate output.",
+        []() { return makePlaits(); });
     add("noise", "Noise", "Source", Z_VOICE, {pExp("Density", expN(40, 1, 3000), 1, 3000, "Hz")}, {},
         {"White", "Pink", "Brown", "Crackle"}, "Noise colours plus random clicks (Crackle) at Density per second.", mk<MNoise>());
 
