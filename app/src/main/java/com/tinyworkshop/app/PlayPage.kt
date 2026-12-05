@@ -16,6 +16,12 @@ private class GridTouch(var id: Int, var row: Int, var col: Int, val t0: Long, v
     var px = 0f
     var py = 0f
     var slide = 0f
+    // snap mode: continuous column position, finger speed and how far the pitch has settled onto the nearest note
+    var colF = -1f
+    var lastMove = 0L
+    var speed = 0f
+    var settle = 1f
+    var rowOff = 0f     // pitch offset left over from crossing into another row, eased away over ~0.1 s
 }
 
 /** The touch grid (from TinyTerra), the Play page knobs and a strip of tape pads. */
@@ -104,8 +110,17 @@ class PlayPage(w: WorkshopView) : Page(w) {
         w.button(w.rect(552f, y, 40f, 40f), "−") { play.rowStep = (play.rowStep - 1).coerceAtLeast(0) }
         w.text("Row +${play.rowStep}", 626 * u, (y + 26) * u, 14f, Col.text, Paint.Align.CENTER)
         w.button(w.rect(660f, y, 40f, 40f), "+") { play.rowStep = (play.rowStep + 1).coerceAtMost(24) }
-        val slides = listOf("Slide: lock", "Slide: glide", "Slide: retrig")
-        w.button(w.rect(706f, y, 130f, 40f), slides[play.slide], size = 14f) { releaseGrid(); play.slide = (play.slide + 1) % 3 }
+        // lock -> glide -> snap -> retrig
+        val slideNames = mapOf(0 to "Slide: lock", 1 to "Slide: glide", 3 to "Slide: snap", 2 to "Slide: retrig")
+        val slideNext = mapOf(0 to 1, 1 to 3, 3 to 2, 2 to 0)
+        w.button(w.rect(706f, y, 130f, 40f), slideNames[play.slide] ?: "Slide: lock", size = 14f) {
+            releaseGrid(); play.slide = slideNext[play.slide] ?: 0
+        }.long = {
+            app.pick("Sliding along a row", listOf("Lock: the note stays put", "Glide: pitch follows your finger exactly",
+                "Snap: pitch follows (rows too), then settles on the note you stop on", "Retrig: a new note for each cell")) { i ->
+                releaseGrid(); play.slide = listOf(0, 1, 3, 2)[i]
+            }
+        }
         w.button(w.rect(842f, y, 100f, 40f), if (play.tilt) "Tilt on" else "Tilt off", play.tilt, Col.sky, 14f) { app.setTilt(!play.tilt) }
         val v = app.patch.voices
         w.button(w.rect(948f, y, 110f, 40f), if (v == 1) "Mono" else "Voices $v", v == 1, Col.violet, 14f) { app.voicesMenu() }
@@ -117,6 +132,7 @@ class PlayPage(w: WorkshopView) : Page(w) {
             w.canvas.drawCircle((1190 + t[0] * 16) * u, (y + 20 - t[1] * 16) * u, 5 * u, w.fill)
         }
 
+        settleTick()
         drawTapeStrip(110f)
         drawQuick()
         drawGrid(162f)
@@ -289,20 +305,71 @@ class PlayPage(w: WorkshopView) : Page(w) {
     private fun updateTouch(t: GridTouch, x: Float, y: Float, z: Float, now: Long) {
         t.px = x; t.py = y; t.z = z
         val cell = cellRect(t.row, t.col)
-        if (play.slide == 1) {
+        if (play.slide == 1 || play.slide == 3) {
             val gap = 6 * u
             val cw = (gridR.width() - gap * (play.cols - 1)) / play.cols
-            val colF = (x - gridR.left) / (cw + gap) - 0.5f + gap / (2 * (cw + gap))
-            t.pitch = pitchAt(t.row, colF.coerceIn(-0.5f, play.cols - 0.5f))
+            val colF = ((x - gridR.left) / (cw + gap) - 0.5f + gap / (2 * (cw + gap))).coerceIn(-0.5f, play.cols - 0.5f)
+            if (play.slide == 3) {
+                // crossing into another row (with a little hysteresis) moves the target note to that row
+                val (r, _) = cellAt(x, y)
+                if (r != t.row) {
+                    val cur = cellRect(t.row, 0)
+                    val margin = 0.12f * cur.height()
+                    val crossed = if (r > t.row) y < cur.top - margin else y > cur.bottom + margin
+                    if (crossed) {
+                        val before = t.pitch
+                        t.row = r
+                        if (t.colF >= -0.5f) t.rowOff = before - snapPitch(t)
+                    }
+                }
+                if (t.colF >= -0.5f) {
+                    val dt = (now - t.lastMove).coerceAtLeast(1L) / 1000f
+                    val v = kotlin.math.abs(colF - t.colF) / dt
+                    t.speed += (v - t.speed) * 0.5f
+                    if (t.speed > 1.5f) t.settle *= 0.4f   // moving: let the pitch follow the finger
+                }
+                t.colF = colF
+                t.lastMove = now
+                t.col = kotlin.math.round(colF).toInt().coerceIn(0, play.cols - 1)
+                t.pitch = snapPitch(t) + t.rowOff
+            } else t.pitch = pitchAt(t.row, colF)
             val (_, c) = cellAt(x, y)
             val cr = cellRect(t.row, c)
             t.x = ((x - cr.left) / cr.width()).coerceIn(0f, 1f)
         } else t.x = ((x - cell.left) / cell.width()).coerceIn(0f, 1f)
-        t.y = ((cell.bottom - y) / cell.height()).coerceIn(0f, 1f)
+        val ycell = if (play.slide == 3) cellRect(t.row, t.col) else cell
+        t.y = ((ycell.bottom - y) / ycell.height()).coerceIn(0f, 1f)
         t.slide = ((x - t.x0) / cell.width()).coerceIn(-1f, 1f)
         if (now - t.t0 < 60) {
             t.peakZ = maxOf(t.peakZ, z)
             if (play.touchVel) t.vel = 0.3f + 0.7f * t.peakZ
+        }
+    }
+
+    private fun snapPitch(t: GridTouch): Float {
+        val raw = pitchAt(t.row, t.colF)
+        val near = pitchAt(t.row, kotlin.math.round(t.colF).coerceIn(0f, play.cols - 1f))
+        return raw + (near - raw) * t.settle
+    }
+
+    /** snap mode, every frame: a finger that has slowed or stopped eases its pitch onto the nearest note */
+    private fun settleTick() {
+        if (play.slide != 3) return
+        val now = SystemClock.uptimeMillis()
+        for (t in grid.values) {
+            if (t.colF < -0.5f) continue
+            val still = now - t.lastMove > 45 || t.speed < 1.2f
+            if (now - t.lastMove > 45) t.speed *= 0.5f
+            val target = if (still) 1f else 0f
+            val ns = t.settle + (target - t.settle) * (if (still) 0.35f else 0.5f)
+            t.rowOff = if (kotlin.math.abs(t.rowOff) < 0.002f) 0f else t.rowOff * 0.55f
+            if (kotlin.math.abs(ns - t.settle) < 1e-4f && t.rowOff == 0f) continue
+            t.settle = ns
+            val p = snapPitch(t) + t.rowOff
+            if (kotlin.math.abs(p - t.pitch) > 1e-4f) {
+                t.pitch = p
+                Native.touch(t.id, t.pitch, t.vel, t.x, t.y, t.z, t.slide)
+            }
         }
     }
 
@@ -315,6 +382,7 @@ class PlayPage(w: WorkshopView) : Page(w) {
         val now = SystemClock.uptimeMillis()
         val t = GridTouch(nextId++, r, c, now, x)
         t.pitch = pitchAt(r, c.toFloat())
+        t.lastMove = now
         lastPitch = t.pitch
         t.vel = if (play.touchVel) 0.3f + 0.7f * z else 0.8f
         t.peakZ = z

@@ -29,6 +29,7 @@ Engine::~Engine() {
 void Engine::setSampleRate(float s) {
     sr = s;
     touchC = smoothCoef(0.006f, sr);
+    slideC = smoothCoef(0.012f, sr);   // pitch moves from sliding fingers are smoothed a little even with glide off
     dcR_ = 1.f - kTwoPi * 10.f / sr;
     glideCache = -1;
 }
@@ -416,7 +417,7 @@ void Engine::process(float *out, const float *inBuf, int frames) {
             // voices: glide and touch smoothing
             for (int a = 0; a < nAct; a++) {
                 VoiceState &v = voices[activeList[a]];
-                v.pitch += (v.pitchT - v.pitch) * glideC;
+                v.pitch += (v.pitchT - v.pitch) * std::min(glideC, slideC);
                 v.x += (v.tx - v.x) * touchC; v.y += (v.ty - v.y) * touchC; v.z += (v.tz - v.z) * touchC;
                 v.slide += (v.tslide - v.slide) * touchC;
                 v.vel += (v.tvel - v.vel) * touchC;

@@ -102,7 +102,7 @@ private:
     int monoIds[MONO_STACK];
     float monoPitch[MONO_STACK];
     int monoN = 0;
-    float touchC = 0.02f, glideCache = -1, glideC = 1;
+    float touchC = 0.02f, glideCache = -1, glideC = 1, slideC = 1;
     void handle(const Event &e);
     void startVoice(int vi, int id, const Event &e, bool legato);
     int findVoice(int id);
