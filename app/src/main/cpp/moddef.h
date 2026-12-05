@@ -13,7 +13,7 @@ constexpr int MAX_PARAM = 32;
 constexpr int TAPE_SLOTS = 8;
 
 // how a 0..1 knob value maps to the real value
-enum MapType { M_LIN = 0, M_BIP, M_EXP, M_SEMI, M_INT, M_GAIN, M_CHOICE };
+enum MapType { M_LIN = 0, M_BIP, M_EXP, M_SEMI, M_INT, M_GAIN, M_CHOICE, M_PATTERN };   // pattern: 16 step bits as an integer
 
 struct ParamDef {
     std::string name;
@@ -51,7 +51,7 @@ inline float mapValue(const ParamDef &d, float v) {
     case M_EXP: return fexp2(d.l2lo + v * d.l2r);
     case M_INT: return std::floor(d.lo + (d.hi - d.lo) * v + 0.5f);
     case M_GAIN: return v * v * d.hi;
-    case M_CHOICE: return v;
+    case M_CHOICE: case M_PATTERN: return v;
     default: return d.lo + (d.hi - d.lo) * v;
     }
 }
@@ -63,6 +63,12 @@ inline std::string fmtNum(float x, int dec) {
 }
 
 inline std::string paramTextFor(const ParamDef &d, float v) {
+    if (d.type == M_PATTERN) {
+        int bits = (int)v;
+        std::string s;
+        for (int i = 0; i < 16; i++) s += ((bits >> i) & 1) ? 'x' : '.';
+        return s;
+    }
     if (d.type == M_CHOICE) {
         int i = (int)v;
         if (i < 0) i = 0;
@@ -109,6 +115,7 @@ inline ParamDef pSemi(const char *n, float range, float def = 0.5f) { ParamDef d
 inline ParamDef pInt(const char *n, float def, float lo, float hi, const char *unit = "") { ParamDef d; d.name = n; d.def = def; d.type = M_INT; d.lo = lo; d.hi = hi; d.unit = unit; return d; }
 inline ParamDef pGain(const char *n, float def, float maxGain = 1.f) { ParamDef d; d.name = n; d.def = def; d.type = M_GAIN; d.lo = 0; d.hi = maxGain; d.unit = "dB"; return d; }
 inline ParamDef pChoice(const char *n, std::vector<std::string> c, int def = 0) { ParamDef d; d.name = n; d.def = (float)def; d.type = M_CHOICE; d.lo = 0; d.hi = (float)c.size() - 1; d.choices = std::move(c); return d; }
+inline ParamDef pPattern(const char *n, int bits) { ParamDef d; d.name = n; d.def = (float)bits; d.type = M_PATTERN; d.lo = 0; d.hi = 65535; return d; }
 inline InDef in(const char *n, int mod = -1) { InDef d; d.name = n; d.mod = mod; return d; }
 // normalized knob position for a real value on an exponential mapping
 inline float expN(float x, float lo, float hi) { return clamp01(std::log2(x / lo) / std::log2(hi / lo)); }

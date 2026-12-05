@@ -219,6 +219,7 @@ JNIEXPORT void JNICALL FN(setSample)(JNIEnv *env, jclass, jint id, jfloatArray L
     if (R) { r.resize(n); env->GetFloatArrayRegion(R, 0, n, r.data()); }
     gEngine->setSample(id, l.data(), R ? r.data() : nullptr, n, (float)sr);
 }
+JNIEXPORT jfloat JNICALL FN(nodeOut)(JNIEnv *, jclass, jint id, jint o) { return gEngine ? gEngine->nodeOut(id, o) : 0.f; }
 JNIEXPORT void JNICALL FN(setVoices)(JNIEnv *, jclass, jint n) { if (gEngine) gEngine->setVoices(n); }
 JNIEXPORT void JNICALL FN(setGlide)(JNIEnv *, jclass, jfloat s) { if (gEngine) gEngine->setGlide(s); }
 

@@ -24,6 +24,56 @@ class PlayPage(w: WorkshopView) : Page(w) {
     private val held = ArrayList<GridTouch>()
     var hold = false
         private set
+
+    // ---- REPEAT: retrigger a note on a timer (the last note played, or the grid's root)
+    var repeat = false
+        private set
+    private var repeatRate = 1                 // index into repeatBeats
+    private var repeatGate = 0.5f
+    private val repeatBeats = listOf(0.5f, 1f, 2f, 4f, 8f)
+    private val repeatNames = listOf("1/8", "1/4", "1/2", "1 bar", "2 bars")
+    private var lastPitch = -1f
+    private var repId = 1_000_000
+    private var repOn = -1
+    private val repOff = Runnable { if (repOn >= 0) { Native.noteOff(repOn); repOn = -1 } }
+    private val repTick = object : Runnable {
+        override fun run() {
+            if (!repeat) return
+            repOff.run()
+            val id = repId++
+            repOn = id
+            val p = if (lastPitch >= 0f) lastPitch else 12f * (play.octave + 1) + play.root
+            Native.noteOn(id, p, 0.85f, 0.5f, 0.5f, 0.5f)
+            val bpm = app.status[St.BPM].takeIf { it > 1f } ?: 120f
+            val ms = (repeatBeats[repeatRate] * 60000f / bpm).toLong().coerceAtLeast(40L)
+            w.uiHandler.postDelayed(repOff, (ms * repeatGate).toLong().coerceAtLeast(10L))
+            w.uiHandler.postDelayed(this, ms)
+        }
+    }
+
+    fun setRepeat(on: Boolean) {
+        repeat = on
+        w.uiHandler.removeCallbacks(repTick)
+        w.uiHandler.removeCallbacks(repOff)
+        repOff.run()
+        if (on) w.uiHandler.post(repTick)
+    }
+
+    fun repeatMenu() {
+        val gates = listOf(0.15f, 0.5f, 0.9f)
+        val gateNames = listOf("short", "half", "long")
+        val items = repeatNames.mapIndexed { i, n -> (if (i == repeatRate) "● " else "   ") + "Every $n" } +
+            listOf("Note length: ${gateNames[gates.indexOf(repeatGate).coerceAtLeast(0)]}", "Plays: " + if (lastPitch >= 0) "last note you played" else "the grid's root",
+                if (hold) "Latch held notes: on" else "Latch held notes: off (the old HOLD)")
+        app.pick("Repeat", items) { i ->
+            when {
+                i < repeatNames.size -> { repeatRate = i; if (!repeat) setRepeat(true) }
+                i == repeatNames.size -> repeatGate = gates[(gates.indexOf(repeatGate) + 1) % gates.size]
+                i == repeatNames.size + 1 -> lastPitch = -1f
+                else -> { setRepeat(false); setHold(!hold) }
+            }
+        }
+    }
     private var nextId = 1
     private val gridR = RectF()
     private val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -154,10 +204,10 @@ class PlayPage(w: WorkshopView) : Page(w) {
     }
 
     private fun addQuick() {
-        val nodes = app.patch.nodes.filter { it.def.params.any { p -> !p.isChoice } }
+        val nodes = app.patch.nodes.filter { it.def.params.any { p -> p.isKnob } }
         app.pick("Which module?", nodes.map { "${it.def.name} ${it.id}" }) { i ->
             val n = nodes[i]
-            val ps = n.def.params.filter { !it.isChoice }
+            val ps = n.def.params.filter { it.isKnob }
             app.pick("Which knob?", ps.map { it.name }) { j -> app.patch.quick.add(Quick(n.id, ps[j].index)) }
         }
     }
@@ -265,6 +315,7 @@ class PlayPage(w: WorkshopView) : Page(w) {
         val now = SystemClock.uptimeMillis()
         val t = GridTouch(nextId++, r, c, now, x)
         t.pitch = pitchAt(r, c.toFloat())
+        lastPitch = t.pitch
         t.vel = if (play.touchVel) 0.3f + 0.7f * z else 0.8f
         t.peakZ = z
         updateTouch(t, x, y, z, now)
@@ -311,6 +362,7 @@ class PlayPage(w: WorkshopView) : Page(w) {
     }
 
     fun releaseNotes() {
+        setRepeat(false)
         for (t in grid.values) Native.noteOff(t.id)
         grid.clear()
         for (t in held) Native.noteOff(t.id)

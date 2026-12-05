@@ -7,10 +7,15 @@ For Android tablets (landscape). TinyWorkshop combines the patching from TinyRac
 
 - **PLAY**: the TinyTerra grid. Every finger is a voice and sends its own pitch, gate, velocity, X, Y, pressure and slide. The page has up to six knobs from your patch and a row of tape pads.
 - **PATCH**: the modular editor. Pan with one finger and zoom with two.
+  - **+ Module** opens a browser of colour-coded tiles by category. Hold a tile for help.
+  - Give any module its own colour from its menu. Cables take the colour of the module they come from.
+  - ↶ / ↷ undo and redo patch edits.
   - Drag from an output (right side) to an input (left side) to connect them.
   - Drag a plugged input away to move or unplug its cable.
   - Hold a title bar or a port for its menu.
 - **TAPE**: the loop recorder. It has transport, tempo, tape character, and one lane per loop with its waveform, trim handles, speed, reverse, volume and pan.
+
+**REPEAT** (top bar) retriggers the last note you played on a timer, so you can hear the attack while you edit a patch. Hold it to change the rate or note length, or to turn on latch (the old HOLD).
 
 ## Polyphony: the voice zone
 
@@ -39,6 +44,7 @@ So the basic poly voice is just VCO → Filter → Env + VCA → Output. Set the
 | Source | Touch, Macros (4 knobs + tilt), VCO, Terra Core (the eight TinyTerra cores), Sampler (WAV or tape loop, tap its waveform to load), Noise |
 | Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync, with its own Level), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
 | Process | Filter (LP/BP/HP/notch), Low Pass Gate, VCA, Mixer, Wavefolder, Ring Mod, Drive + Crush, Comb, Crossfade, Pan |
+| Drums | Drum (kick, snare, hats, clap, tom, rim, cowbell), Drum Seq (4 tracks + accent, 16 steps, swing, probability) |
 | FX | Tape Delay, Reverb |
 | I/O | Audio In, Tape Out (plays a loop into the patch), Output |
 

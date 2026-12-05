@@ -567,6 +567,161 @@ struct MOutput : Module {
     }
 };
 
+// ================================================================== drums
+// one synthesized drum voice, triggered by Trig
+struct MDrum : Module {
+    Edge trig;
+    Rng rng{nextSeed()};
+    float amp = 0, penv = 0, ph1 = 0, ph2 = 0, acc = 1;
+    float mph[6] = {0, 0, 0, 0, 0, 0};
+    float t = 1e9f;                 // seconds since the hit
+    SVF bp, hp;
+    float hpS = 0, lpS = 0, cfB = -1, cfH = -1;
+    void reset() override { Module::reset(); amp = 0; t = 1e9f; }
+    void process(const Ctx &c) override {
+        int type = std::max(0, std::min(7, this->c(0)));
+        bool hit = false;
+        if (has(0)) hit = trig.rise(in[0]);
+        else if (c.vs) hit = trig.rise(c.vs->gateOut());
+        if (hit) {
+            t = 0; amp = 1; penv = 1;
+            acc = 1.f + (has(1) ? clamp01(in[1]) : 0.f) * 0.6f;
+            if (type == 0 || type == 5) { ph1 = 0.25f; }   // start sines at the top for punch
+        }
+        if (t > 30.f) { out[0] = 0; return; }
+        float tune = fexp2(p(1) / 12.f);
+        float dec = n(2), tone = n(3), snap = n(4);
+        float o = 0;
+        auto decay = [&](float sec) { return std::exp(-isr / std::max(0.001f, sec)); };
+        switch (type) {
+        case 0: {   // kick
+            penv *= decay(0.012f + snap * 0.05f);
+            float f = 46.f * tune * (1.f + penv * (3.f + snap * 6.f));
+            ph1 = wrap1(ph1 + f * isr);
+            amp *= decay(0.08f + dec * dec * 1.6f);
+            o = fsin2pi(ph1) * amp;
+            o = softclip(o * (1.f + tone * 4.f)) * (1.f - tone * 0.3f);
+            if (t < 0.004f) o += rng.next() * (1.f - t / 0.004f) * snap * 0.6f;
+            break;
+        }
+        case 1: {   // snare
+            ph1 = wrap1(ph1 + 185.f * tune * isr); ph2 = wrap1(ph2 + 330.f * tune * isr);
+            penv *= decay(0.03f + dec * 0.08f);
+            amp *= decay(0.06f + dec * dec * 0.5f);
+            float body = (fsin2pi(ph1) + fsin2pi(ph2) * 0.6f) * penv * (1.f - snap * 0.5f);
+            float fc = 1500.f + tone * 6000.f;
+            if (std::fabs(fc - cfB) > 1.f) { cfB = fc; bp.setFast(fc, 0.9f, sr); }
+            float lp_, b_, h_;
+            bp.proc(rng.next(), lp_, b_, h_);
+            o = body * 0.7f + (b_ + h_ * 0.5f) * amp * (0.4f + snap * 0.9f);
+            break;
+        }
+        case 2: case 3: {   // hats: six detuned squares through a high-pass
+            static const float fr[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540.f, 800.f};
+            float s = 0;
+            for (int i = 0; i < 6; i++) { mph[i] = wrap1(mph[i] + fr[i] * 1.6f * tune * isr); s += mph[i] < 0.5f ? 1.f : -1.f; }
+            s = s * 0.16f + rng.next() * snap * 0.5f;
+            float fc = 5000.f + tone * 6000.f;
+            if (std::fabs(fc - cfH) > 1.f) { cfH = fc; hp.setFast(fc, 0.8f, sr); }
+            float lp_, b_, h_;
+            hp.proc(s, lp_, b_, h_);
+            amp *= decay(type == 2 ? 0.015f + dec * 0.12f : 0.12f + dec * dec * 1.2f);
+            o = (h_ + b_ * 0.4f) * amp * 1.3f;
+            break;
+        }
+        case 4: {   // clap: three quick bursts and a tail
+            float env = 0;
+            for (int k = 0; k < 3; k++) { float tk = t - k * 0.011f; if (tk >= 0 && tk < 0.011f) env = std::max(env, std::exp(-tk / 0.003f)); }
+            amp *= decay(0.05f + dec * dec * 0.6f);
+            float tail = t > 0.033f ? amp : 0.f;
+            float fc = 900.f + tone * 1800.f;
+            if (std::fabs(fc - cfB) > 1.f) { cfB = fc; bp.setFast(fc, 1.8f, sr); }
+            float lp_, b_, h_;
+            bp.proc(rng.next(), lp_, b_, h_);
+            o = b_ * (env + tail * 0.6f) * (1.4f + snap * 0.6f);
+            break;
+        }
+        case 5: {   // tom
+            penv *= decay(0.03f + snap * 0.05f);
+            ph1 = wrap1(ph1 + 110.f * tune * (1.f + penv * 0.6f) * isr);
+            amp *= decay(0.1f + dec * dec * 1.0f);
+            o = (fsin2pi(ph1) + rng.next() * penv * snap * 0.15f) * amp;
+            o = softclip(o * (1.f + tone * 2.f));
+            break;
+        }
+        case 6: {   // rim
+            ph1 = wrap1(ph1 + 500.f * tune * isr);
+            amp *= decay(0.01f + dec * 0.05f);
+            float fc = 1700.f * tune + tone * 1500.f;
+            if (std::fabs(fc - cfB) > 1.f) { cfB = fc; bp.setFast(fc, 6.f, sr); }
+            float lp_, b_, h_;
+            bp.proc(t < 0.001f ? 1.f : 0.f, lp_, b_, h_);
+            o = (b_ * 3.f + fsin2pi(ph1) * 0.5f) * amp;
+            break;
+        }
+        default: {   // cowbell
+            ph1 = wrap1(ph1 + 540.f * tune * isr); ph2 = wrap1(ph2 + 800.f * tune * isr);
+            float s = (ph1 < 0.5f ? 1.f : -1.f) + (ph2 < 0.5f ? 1.f : -1.f);
+            float fc = 2000.f + tone * 1500.f;
+            if (std::fabs(fc - cfB) > 1.f) { cfB = fc; bp.setFast(fc, 2.5f, sr); }
+            float lp_, b_, h_;
+            bp.proc(s * 0.4f, lp_, b_, h_);
+            amp *= t < 0.01f ? 1.f : decay(0.05f + dec * dec * 0.6f);
+            o = b_ * amp * 1.2f;
+            break;
+        }
+        }
+        bp.sanitize(); hp.sanitize();
+        t += isr;
+        if (amp < 1e-5f && t > 0.1f) t = 1e9f;
+        out[0] = o * acc * pv[5];
+    }
+};
+
+static const float kDrumDiv[] = {0.25f, 0.5f, 1.f, 1.f / 6.f, 0.125f};
+
+// four trigger tracks and an accent row, 16 steps, on the tape's tempo grid
+struct MDrumSeq : Module {
+    long long lastFired = -1, extStep = -1;
+    int gateLeft[5] = {0, 0, 0, 0, 0};
+    Edge clk, rst;
+    Rng rng{nextSeed()};
+    int curStep = 0;
+    void reset() override { Module::reset(); lastFired = -1; for (int &g : gateLeft) g = 0; }
+    int steps() const { return std::max(1, std::min(16, (int)mapValue(D->params[5], pv[5]))); }
+    void fire(int step) {
+        curStep = step;
+        double stepSec = 0;
+        (void)stepSec;
+        int len = std::max((int)(0.002f * sr), (int)(gateLen * pv[12]));
+        for (int k = 0; k < 4; k++) {
+            int bits = (int)pv[k];
+            if (((bits >> step) & 1) && rng.uni() < pv[8 + k] + 1e-6f) gateLeft[k] = len;
+        }
+        int acc = (int)pv[4];
+        gateLeft[4] = ((acc >> step) & 1) ? len : 0;
+    }
+    float gateLen = 4800;
+    void process(const Ctx &c) override {
+        int n = steps();
+        if (has(1) && rst.rise(in[1])) { extStep = -1; lastFired = -1; }
+        if (has(0)) {
+            if (clk.rise(in[0])) { extStep = (extStep + 1) % n; gateLen = 0.05f * sr; fire((int)extStep); }
+        } else {
+            double b = c.tr->playing ? c.tr->beat : c.tr->freeBeat;
+            float div = kDrumDiv[std::max(0, std::min(4, this->c(6)))];
+            double pos = b / div;
+            long long idx = (long long)std::floor(pos);
+            float frac = (float)(pos - idx);
+            float swing = (idx & 1) ? pv[7] * 0.5f : 0.f;   // odd steps late
+            gateLen = div * 60.f / std::max(20.f, c.tr->bpm) * sr;
+            if (idx != lastFired && frac >= swing) { lastFired = idx; fire((int)(((idx % n) + n) % n)); }
+        }
+        for (int k = 0; k < 5; k++) { out[k] = gateLeft[k] > 0 ? 1.f : 0.f; if (gateLeft[k] > 0) gateLeft[k]--; }
+        out[5] = (float)curStep / n;
+    }
+};
+
 // ================================================================== registry
 template <class T> static std::function<Module *()> mk() { return []() -> Module * { return new T(); }; }
 
@@ -697,6 +852,23 @@ static std::vector<ModuleDef> build() {
         "Fades from A to B.", mk<MXFade>());
     add("pan", "Pan", "Process", Z_VOICE, {pBip("Pan", 0.5f), pLin("Spread", 0.5f)}, {in("In"), in("Pan", 0)}, {"L", "R"},
         "Mono to stereo. Spread pans each voice to its own spot.", mk<MPan>());
+
+    // ---- drums
+    add("drum", "Drum", "Drums", Z_GLOBAL,
+        {pChoice("Type", {"Kick", "Snare", "Closed hat", "Open hat", "Clap", "Tom", "Rim", "Cowbell"}),
+         pSemi("Tune", 24), pLin("Decay", 0.4f), pLin("Tone", 0.4f), pLin("Snap", 0.5f), pLin("Level", 0.8f)},
+        {in("Trig"), in("Accent"), in("Tune", 1), in("Decay", 2)}, {"Out"},
+        "Synthesized drum voice. Patch a Drum Seq output into Trig, and its Acc output into Accent. "
+        "In the voice zone it plays on every note when Trig is unpatched.", mk<MDrum>());
+    add("drumseq", "Drum Seq", "Drums", Z_GLOBAL_ONLY,
+        {pPattern("A", 0x1111), pPattern("B", 0x1010), pPattern("C", 0x5555), pPattern("D", 0x0000), pPattern("Acc", 0x0101),
+         pInt("Steps", 1.f, 1, 16), pChoice("Rate", {"1/16", "1/8", "1/4", "1/16T", "1/32"}), pLin("Swing", 0.f),
+         pLin("Prob A", 1.f), pLin("Prob B", 1.f), pLin("Prob C", 1.f), pLin("Prob D", 1.f), pLin("Length", 0.3f)},
+        {in("Clock"), in("Reset")},
+        {"A", "B", "C", "D", "Acc", "Step"},
+        "Four trigger tracks plus an accent row, up to 16 steps. Tap the steps to toggle them. Runs on the tape's "
+        "tempo and grid, so it lines up with your loops; patch Clock to drive it from elsewhere. Prob sets how often each track's steps fire.",
+        mk<MDrumSeq>());
 
     // ---- effects
     add("delay", "Tape Delay", "FX", Z_GLOBAL,

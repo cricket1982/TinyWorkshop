@@ -21,6 +21,7 @@ object Native {
     @JvmStatic external fun setParam(nodeId: Int, param: Int, v: Float)
     /** audio for a Sampler node (n = 0 clears it) */
     @JvmStatic external fun setSample(nodeId: Int, l: FloatArray?, r: FloatArray?, n: Int, sampleRate: Int)
+    @JvmStatic external fun nodeOut(nodeId: Int, out: Int): Float
     @JvmStatic external fun setVoices(n: Int)
     @JvmStatic external fun setGlide(seconds: Float)
 

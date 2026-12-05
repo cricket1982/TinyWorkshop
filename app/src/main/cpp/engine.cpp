@@ -178,6 +178,13 @@ void Engine::setSample(int nodeId, const float *L, const float *R, int n, float 
     collect();
 }
 
+float Engine::nodeOut(int nodeId, int o) {
+    std::lock_guard<std::mutex> lk(uiLock);
+    auto it = nodes.find(nodeId);
+    if (it == nodes.end() || o < 0 || o >= MAX_OUT) return 0.f;
+    return it->second->inst[0]->out[o];
+}
+
 void Engine::setParam(int nodeId, int p, float v) {
     std::lock_guard<std::mutex> lk(uiLock);
     auto it = nodes.find(nodeId);

@@ -30,8 +30,18 @@ object Col {
     const val sky = 0xFF6FA8C9.toInt()
     const val clay = 0xFFE0704E.toInt()
     const val violet = 0xFFB08FD8.toInt()
+    const val rose = 0xFFE07AA0.toInt()
+    const val teal = 0xFF5FC2B0.toInt()
+    const val gold = 0xFFD9C25A.toInt()
+    const val slate = 0xFF8C9AAE.toInt()
     const val root = 0xFF3A2E20.toInt()
     fun alpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+    /** mix two opaque colours, t = 0..1 towards b */
+    fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(c: Int, s: Int) = (c shr s) and 0xFF
+        fun m(s: Int) = (ch(a, s) + (ch(b, s) - ch(a, s)) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (m(16) shl 16) or (m(8) shl 8) or m(0)
+    }
 }
 
 /** A hit region registered while drawing (immediate-mode UI: controls are rebuilt every frame). */
@@ -122,6 +132,25 @@ class WorkshopView(val app: MainActivity) : View(app) {
         return s.take(n) + "…"
     }
 
+    /** word-wraps s into at most maxLines lines of maxPx width (last line gets an ellipsis) */
+    fun wrap(s: String, px: Float, maxPx: Float, maxLines: Int): List<String> {
+        txt.textSize = px
+        val out = ArrayList<String>()
+        var line = ""
+        for (word in s.split(' ')) {
+            val t = if (line.isEmpty()) word else "$line $word"
+            if (txt.measureText(t) <= maxPx) line = t
+            else {
+                out.add(line)
+                line = word
+                if (out.size == maxLines) break
+            }
+        }
+        if (out.size < maxLines && line.isNotEmpty()) out.add(line)
+        if (out.size == maxLines && (out.joinToString(" ").length < s.length)) out[maxLines - 1] = fit(out[maxLines - 1] + "…", px, maxPx)
+        return out
+    }
+
     fun ctl(r: RectF): Ctl = Ctl(r).also { ctls.add(it) }
 
     fun button(r: RectF, label: String, on: Boolean = false, accent: Int = Col.amber, size: Float = 15f, tap: (() -> Unit)? = null): Ctl {
@@ -180,7 +209,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
     fun paramKnob(n: PNode, p: Int, x: Float, y: Float, r: Float, labelPx: Float, label: String? = null): Ctl {
         val d = n.def
         val pd = d.params[p]
-        val c = knobPx(x, y, r, label ?: pd.name, Native.paramText(n.type, p, n.v[p]), n.v[p], pd.bipolar, Defs.colour(d.cat), labelPx)
+        val c = knobPx(x, y, r, label ?: pd.name, Native.paramText(n.type, p, n.v[p]), n.v[p], pd.bipolar, n.colour, labelPx)
         wireParam(c, n, p)
         return c
     }
@@ -190,7 +219,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
         val pd = n.def.params[p]
         box(r, Col.panel2, 6f)
         val idx = n.v[p].toInt().coerceIn(0, pd.choices.size - 1)
-        val acc = Defs.colour(n.def.cat)
+        val acc = n.colour
         if (labelPx > 0f) {
             textPx(fit(label ?: pd.name, labelPx, r.width() - 6 * u), r.centerX(), r.top + labelPx * 1.15f, labelPx, Col.sub, Paint.Align.CENTER)
             textPx(fit(pd.choices[idx], labelPx * 1.1f, r.width() - 6 * u), r.centerX(), r.bottom - labelPx * 0.55f, labelPx * 1.1f, acc, Paint.Align.CENTER, true)
@@ -270,7 +299,11 @@ class WorkshopView(val app: MainActivity) : View(app) {
         val pk = s[St.PEAK].coerceIn(0f, 1f)
         box(rect(884f, 21f, 150f, 16f), Col.well, 4f)
         box(RectF(884 * u, 21 * u, (884 + 150 * pk) * u, 37 * u), if (pk > 0.95f) Col.clay else Col.moss, 4f)
-        button(rect(1050f, 8f, 104f, 42f), if (play.hold) "HOLD ●" else "HOLD", play.hold, Col.moss) { play.setHold(!play.hold) }
+        // REPEAT retriggers a note so you can hear the attack while editing; hold it for options (incl. latch)
+        val rl = when { play.hold -> "LATCH ●"; play.repeat -> "REPEAT ●"; else -> "REPEAT" }
+        button(rect(1050f, 8f, 104f, 42f), rl, play.repeat || play.hold, if (play.hold) Col.amber else Col.moss, 14f) {
+            if (play.hold) play.setHold(false) else play.setRepeat(!play.repeat)
+        }.long = { play.repeatMenu() }
         button(rect(1166f, 8f, 104f, 42f), "PANIC", accent = Col.clay) { releaseAll(); Native.panic() }
     }
 
@@ -347,6 +380,7 @@ class WorkshopView(val app: MainActivity) : View(app) {
                 if (owned.remove(pid)) pg.up(pid, e.getX(i), e.getY(i))
                 drags.remove(pid)?.let { d ->
                     d.longTask?.let { uiHandler.removeCallbacks(it) }
+                    uiHandler.post { app.commit() }
                     if (d.moved) d.ctl.end?.invoke()
                     if (!d.moved && !d.longDone) {
                         val now = SystemClock.uptimeMillis()

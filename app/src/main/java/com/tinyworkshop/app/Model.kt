@@ -6,6 +6,9 @@ import org.json.JSONObject
 // ====================================================================== module definitions (from the engine)
 class PDef(val index: Int, val name: String, val def: Float, val type: Int, val bipolar: Boolean, val choices: List<String>) {
     val isChoice get() = type == 6
+    /** 16 on/off steps stored as bits */
+    val isPattern get() = type == 7
+    val isKnob get() = !isChoice && !isPattern
 }
 
 class InPort(val name: String, val mod: Int)
@@ -39,8 +42,15 @@ object Defs {
         "Mod" -> Col.violet
         "Process" -> Col.clay
         "FX" -> Col.sky
+        "Drums" -> Col.rose
         else -> Col.moss
     }
+
+    /** colours a module can be given (0 = its category colour) */
+    val palette = listOf(
+        "Category colour" to 0, "Amber" to Col.amber, "Moss" to Col.moss, "Sky" to Col.sky, "Clay" to Col.clay,
+        "Violet" to Col.violet, "Rose" to Col.rose, "Teal" to Col.teal, "Gold" to Col.gold, "Slate" to Col.slate
+    )
 
     private fun parse(index: Int, s: String): MDef {
         val lines = s.split('\n')
@@ -65,6 +75,9 @@ class PNode(val id: Int, val type: Int, var voice: Boolean, var x: Float, var y:
     /** Sampler: file in the app's samples folder, and the name to show */
     var sampleFile: String? = null
     var sampleName: String? = null
+    /** colour chosen by the user, 0 = category colour */
+    var color = 0
+    val colour get() = if (color != 0) color else Defs.colour(def.cat)
 }
 
 /** modules whose unpatched inputs follow the note (pitch, gate, per-note triggers), so they mean something per voice */
@@ -165,6 +178,7 @@ class Patch(var name: String) {
             ns.put(JSONObject().apply {
                 put("id", n.id); put("key", d.key); put("voice", n.voice); put("auto", n.autoZone)
                 n.sampleFile?.let { put("sample", it); put("sampleName", n.sampleName ?: it) }
+                if (n.color != 0) put("color", n.color)
                 put("x", n.x.toDouble()); put("y", n.y.toDouble()); put("values", vals)
             })
         }
@@ -198,6 +212,7 @@ class Patch(var name: String) {
                 val n = PNode(id, d.index, j.optBoolean("voice", d.defaultVoice), j.optDouble("x", 0.0).toFloat(), j.optDouble("y", 0.0).toFloat(),
                     FloatArray(d.params.size) { d.params[it].def })
                 n.autoZone = j.optBoolean("auto", true)
+                n.color = j.optInt("color", 0)
                 if (j.has("sample")) { n.sampleFile = j.optString("sample"); n.sampleName = j.optString("sampleName", n.sampleFile) }
                 if (!d.canSwitchZone) n.voice = d.defaultVoice
                 j.optJSONObject("values")?.let { vals -> for (pd in d.params) if (vals.has(pd.name)) n.v[pd.index] = vals.getDouble(pd.name).toFloat() }

@@ -81,6 +81,7 @@ class MainActivity : Activity(), SensorEventListener {
         patch.autoZones()
         patch.sendAll()
         sendSamples()
+        resetHistory()
         tapeSet.sendAll()
         if (tapeSet.inputOn) {
             if (hasMic()) { if (!Native.setInput(true)) tapeSet.inputOn = false } else tapeSet.inputOn = false
@@ -141,6 +142,47 @@ class MainActivity : Activity(), SensorEventListener {
         if (moved.isNotEmpty()) toast(moved.joinToString { it.def.name } + " moved to global: it comes after a global module")
         patch.sendGraph()
         sendParamsOf?.let { patch.sendParams(it) }
+        commit()
+        view.invalidate()
+    }
+
+    // ------------------------------------------------------------------ patch undo / redo (snapshots of the patch)
+    private val undoStack = ArrayList<String>()
+    private val redoStack = ArrayList<String>()
+    private var lastJson = ""
+    val canUndo get() = undoStack.isNotEmpty()
+    val canRedo get() = redoStack.isNotEmpty()
+
+    /** remember the patch as it is now (call after each finished edit) */
+    fun commit() {
+        val j = patch.toJson().toString()
+        if (j == lastJson) return
+        if (lastJson.isNotEmpty()) { undoStack.add(lastJson); if (undoStack.size > 80) undoStack.removeAt(0) }
+        redoStack.clear()
+        lastJson = j
+    }
+
+    private fun resetHistory() { undoStack.clear(); redoStack.clear(); lastJson = patch.toJson().toString() }
+
+    fun undo() {
+        commit()
+        if (undoStack.isEmpty()) return
+        redoStack.add(lastJson)
+        restore(undoStack.removeAt(undoStack.size - 1))
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        undoStack.add(lastJson)
+        restore(redoStack.removeAt(redoStack.size - 1))
+    }
+
+    private fun restore(j: String) {
+        val samples = patch.nodes.associate { it.id to it.sampleFile }
+        patch = Patch.fromJson(JSONObject(j))
+        patch.sendAll()
+        for (n in patch.nodes) if (n.sampleFile != null && samples[n.id] != n.sampleFile) sendSample(n)
+        lastJson = j
         view.invalidate()
     }
 
@@ -252,7 +294,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
 
     fun pick(title: String, items: List<String>, onPick: (Int) -> Unit) {
-        dialog().setTitle(title).setItems(items.toTypedArray()) { _, i -> onPick(i); view.invalidate() }.show()
+        dialog().setTitle(title).setItems(items.toTypedArray()) { _, i -> onPick(i); commit(); view.invalidate() }.show()
     }
 
     fun ask(title: String, initial: String, onOk: (String) -> Unit) {
@@ -279,6 +321,7 @@ class MainActivity : Activity(), SensorEventListener {
         patch.autoZones()
         patch.sendAll()
         sendSamples()
+        resetHistory()
         view.patchPage.refit()
         view.invalidate()
     }

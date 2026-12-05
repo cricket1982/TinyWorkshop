@@ -131,6 +131,31 @@ object Factory {
                 set(rv, "Mix", 0.35f)
                 quick(cm, "Feedback", "Damp"); quick(inp, "Gain"); quick(rv, "Mix")
             },
+            make("Drums + Bass") {
+                // a drum machine on the tape's tempo, with a plucky bass voice to play on top
+                val sq = add("drumseq", 40f, 40f)
+                val k = add("drum", 560f, 30f); val sn = add("drum", 560f, 250f); val hh = add("drum", 560f, 470f); val cl = add("drum", 560f, 690f)
+                val mx = add("mix", 880f, 250f, voice = false)
+                val mx2 = add("mix", 1160f, 120f, voice = false)
+                val rv = add("reverb", 1160f, 480f)
+                val out = add("output", 1440f, 250f)
+                add("touch", 40f, 560f)
+                val o = add("vco", 260f, 640f)
+                val f = add("lpg", 880f, 640f)
+                set(sn, "Type", 1f); set(hh, "Type", 2f); set(cl, "Type", 4f)
+                set(k, "Decay", 0.45f); set(hh, "Level", 0.6f); set(cl, "Level", 0.6f)
+                set(sq, "A", 0x1111.toFloat()); set(sq, "B", 0x1010.toFloat()); set(sq, "C", 0x5555.toFloat()); set(sq, "D", 0x8080.toFloat())
+                set(sq, "Acc", 0x0101.toFloat()); set(sq, "Swing", 0.25f); set(sq, "Prob C", 0.85f)
+                wire(sq, "A", k, "Trig"); wire(sq, "B", sn, "Trig"); wire(sq, "C", hh, "Trig"); wire(sq, "D", cl, "Trig")
+                for (d in listOf(k, sn, hh, cl)) wire(sq, "Acc", d, "Accent")
+                wire(k, "Out", mx, "In 1"); wire(sn, "Out", mx, "In 2"); wire(hh, "Out", mx, "In 3"); wire(cl, "Out", mx, "In 4")
+                set(o, "Tune", st(-24f)); set(f, "Response", 0.3f)
+                wire(o, "Saw", f, "In")
+                wire(mx, "Out", mx2, "In 1"); wire(f, "Out", mx2, "In 2")
+                wire(mx2, "Out", rv, "L"); wire(rv, "L", out, "L"); wire(rv, "R", out, "R")
+                set(rv, "Mix", 0.15f)
+                quick(sq, "Swing"); quick(k, "Decay", "Tune"); quick(hh, "Decay"); quick(f, "Response"); quick(mx2, "Level 2")
+            },
             make("Tape Mangler") {
                 // slot 1 of the tape feeds a filter and ring mod; play a voice on top
                 val t = add("touch", 30f, 160f)

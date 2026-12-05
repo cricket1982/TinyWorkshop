@@ -52,6 +52,8 @@ public:
     // the whole graph at once: node ids/types/zones (1 = voice) and cables as (dstId, dstIn, srcId, srcOut) quads
     void setGraph(int n, const int *ids, const int *types, const int *zones, int nCables, const int *cables);
     void setParam(int nodeId, int p, float v);
+    // an output's latest value, for the UI (e.g. the Drum Seq's current step)
+    float nodeOut(int nodeId, int out);
     // give a Sampler node its audio (UI thread); the old sample is freed a little later
     void setSample(int nodeId, const float *L, const float *R, int n, float sampleRate);
     void setVoices(int n) { voiceCount.store(std::max(1, std::min(MAX_VOICES, n))); }

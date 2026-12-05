@@ -33,7 +33,13 @@ class PatchPage(w: WorkshopView) : Page(w) {
     private val KN_W = 64f
     private val KN_H = 76f
 
-    private class Layout(val n: PNode, val x: Float, val y: Float, val w: Float, val h: Float, val params: List<Int>, val cols: Int, val leftW: Float, val top: Float)
+    private class Layout(val n: PNode, val x: Float, val y: Float, val w: Float, val h: Float, val params: List<Int>, val cols: Int, val leftW: Float, val top: Float,
+                         val pats: List<Int>)
+
+    /** step pattern rows (Drum Seq) */
+    private val PAT_H = 30f
+    private val CELL = 21f
+    private val PAT_LABEL = 26f
 
     /** extra space under the title bar (the Sampler's waveform) */
     private val WAVE_H = 78f
@@ -41,7 +47,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
     private fun visibleParams(n: PNode): List<Int> {
         val d = n.def
         val out = ArrayList<Int>()
-        for (p in 0 until d.nUser) out.add(p)
+        for (p in 0 until d.nUser) if (!d.params[p].isPattern) out.add(p)
         for (k in d.ins.indices) {
             val a = d.attOfInput[k]
             if (a >= 0 && patch.cableInto(n.id, k) != null) out.add(a)
@@ -56,10 +62,12 @@ class PatchPage(w: WorkshopView) : Page(w) {
         val rows = if (cols == 0) 0 else ceil(ps.size / cols.toFloat()).toInt()
         val leftW = if (d.ins.isEmpty()) 12f else PORT_W
         val rightW = if (d.outs.isEmpty()) 12f else PORT_W
-        val wd = max(190f, leftW + max(cols, 1) * KN_W + rightW)
+        val pats = d.params.filter { it.isPattern }.map { it.index }
+        val patW = if (pats.isEmpty()) 0f else PAT_LABEL + 16 * CELL + 8f
+        val wd = max(190f, leftW + max(max(cols, 1) * KN_W, patW) + rightW)
         val top = if (d.key == "sampler") WAVE_H else 0f
-        val h = HEAD + top + max(max(d.ins.size, d.outs.size) * ROW, rows * KN_H) + 12f
-        return Layout(n, n.x, n.y, wd, h, ps, cols, leftW, top)
+        val h = HEAD + top + max(max(d.ins.size, d.outs.size) * ROW, pats.size * PAT_H + rows * KN_H) + 12f
+        return Layout(n, n.x, n.y, wd, h, ps, cols, leftW, top, pats)
     }
 
     private fun sx(wx: Float) = area.left + (wx - camX) * zoom * u
@@ -105,6 +113,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
         for (l in layouts) drawModule(l)
         drawCables(layouts)
         c.restore()
+        if (picker) drawPicker()
         drawToolbar()
     }
 
@@ -113,15 +122,17 @@ class PatchPage(w: WorkshopView) : Page(w) {
     private fun drawToolbar() {
         w.box(RectF(0f, 56 * u, w.width.toFloat(), 108 * u), Col.bg, 0f)
         val y = 62f
-        w.button(w.rect(10f, y, 140f, 40f), "+ Module", false, Col.amber, 15f) { addMenu() }
+        w.button(w.rect(10f, y, 140f, 40f), "+ Module", picker, Col.amber, 15f) { picker = !picker }
         val v = patch.voices
         w.button(w.rect(156f, y, 120f, 40f), if (v == 1) "Mono" else "Voices $v", v == 1, Col.violet, 14f) { app.voicesMenu() }
         w.button(w.rect(282f, y, 140f, 40f), if (patch.glide <= 0f) "Glide off" else "Glide %.0f ms".format(patch.glide * 1000), patch.glide > 0f, Col.violet, 14f) { app.glideMenu() }
         w.button(w.rect(428f, y, 70f, 40f), "Fit", size = 14f) { fit() }
         w.button(w.rect(504f, y, 44f, 40f), "−") { zoomAt(area.centerX(), area.centerY(), zoom / 1.25f) }
         w.button(w.rect(554f, y, 44f, 40f), "+") { zoomAt(area.centerX(), area.centerY(), zoom * 1.25f) }
+        w.button(w.rect(610f, y, 56f, 40f), "↶", false, size = 18f) { app.undo() }.also { if (!app.canUndo) it.tap = null }
+        w.button(w.rect(672f, y, 56f, 40f), "↷", false, size = 18f) { app.redo() }.also { if (!app.canRedo) it.tap = null }
         w.textPx(w.fit("Drag out → in to patch · drag a plugged input away to unplug · hold a title or port for its menu · V = per voice, G = global",
-            12f * u, 660f * u), 610 * u, (y + 25) * u, 12f * u, Col.dim)
+            12f * u, 530f * u), 740 * u, (y + 25) * u, 12f * u, Col.dim)
     }
 
     private fun drawModule(l: Layout) {
@@ -130,12 +141,14 @@ class PatchPage(w: WorkshopView) : Page(w) {
         val z = zoom * u
         val r = RectF(sx(l.x), sy(l.y), sx(l.x + l.w), sy(l.y + l.h))
         if (r.right < area.left || r.left > area.right || r.bottom < area.top || r.top > area.bottom) return
-        val acc = Defs.colour(d.cat)
-        w.fill.color = Col.panel
+        val acc = n.colour
+        w.fill.color = Col.mix(Col.panel, acc, 0.07f)
         w.canvas.drawRoundRect(r, 9 * z, 9 * z, w.fill)
-        // title bar
+        w.stroke.color = Col.alpha(acc, 0x60); w.stroke.strokeWidth = 1.5f * z
+        w.canvas.drawRoundRect(r, 9 * z, 9 * z, w.stroke)
+        // title bar, tinted with the module's colour
         val hb = RectF(r.left, r.top, r.right, r.top + HEAD * z)
-        w.fill.color = if (n === moveNode) Col.panel3 else Col.panel2
+        w.fill.color = Col.mix(Col.panel2, acc, if (n === moveNode) 0.55f else 0.33f)
         w.canvas.drawRoundRect(hb, 9 * z, 9 * z, w.fill)
         w.fill.color = acc
         w.canvas.drawRect(r.left, r.top + 6 * z, r.left + 5 * z, r.top + HEAD * z - 6 * z, w.fill)
@@ -165,12 +178,14 @@ class PatchPage(w: WorkshopView) : Page(w) {
             port(sx(px), sy(py), plugged, false, out = true)
             if (ps > 4.5f) w.textPx(w.fit(on, ps, (PORT_W - 26) * z), sx(px - 14f), sy(py) + ps * 0.36f, ps, if (plugged) Col.text else Col.sub, Paint.Align.RIGHT)
         }
+        // step patterns
+        if (l.pats.isNotEmpty()) drawPatterns(l, acc, ps)
         // knobs and choices
         for ((i, p) in l.params.withIndex()) {
             val col = i % max(1, l.cols)
             val row = i / max(1, l.cols)
             val cx = l.x + l.leftW + KN_W * (col + 0.5f)
-            val cy = l.y + HEAD + l.top + KN_H * row + 26f
+            val cy = l.y + HEAD + l.top + l.pats.size * PAT_H + KN_H * row + 26f
             val pd = d.params[p]
             val isAtt = p >= d.nUser
             if (pd.isChoice) {
@@ -182,6 +197,41 @@ class PatchPage(w: WorkshopView) : Page(w) {
                 val kc = w.knobPx(sx(cx), sy(cy), 15f * z, label, Native.paramText(n.type, p, n.v[p]), n.v[p], pd.bipolar,
                     if (isAtt) Col.violet else acc, if (ps > 4.5f) ps else 0f)
                 if (visible(kc.r)) w.wireParam(kc, n, p) else kc.r.setEmpty()
+            }
+        }
+    }
+
+    private fun drawPatterns(l: Layout, acc: Int, ps: Float) {
+        val n = l.n
+        val d = n.def
+        val z = zoom * u
+        val stepsP = d.params.indexOfFirst { it.name == "Steps" }
+        val steps = if (stepsP >= 0) Native.paramText(n.type, stepsP, n.v[stepsP]).toIntOrNull() ?: 16 else 16
+        val stepOut = d.outs.indexOf("Step")
+        val cur = if (stepOut >= 0) (Native.nodeOut(n.id, stepOut) * steps + 0.5f).toInt() % steps else -1
+        val x0 = l.x + l.leftW
+        for ((row, p) in l.pats.withIndex()) {
+            val y0 = l.y + HEAD + l.top + row * PAT_H + 3f
+            val isAcc = d.params[p].name == "Acc"
+            if (ps > 4.5f) w.textPx(d.params[p].name, sx(x0 + 2f), sy(y0 + PAT_H / 2 + 1f) + ps * 0.36f, ps, if (isAcc) Col.clay else Col.sub, bold = true)
+            val bits = n.v[p].toInt()
+            for (s in 0 until 16) {
+                val cr = RectF(sx(x0 + PAT_LABEL + s * CELL + 1.5f), sy(y0 + 2f), sx(x0 + PAT_LABEL + (s + 1) * CELL - 1.5f), sy(y0 + PAT_H - 4f))
+                val on = (bits shr s) and 1 == 1
+                val active = s < steps
+                w.fill.color = when {
+                    on && active -> if (isAcc) Col.clay else acc
+                    on -> Col.alpha(acc, 0x50)
+                    s % 4 == 0 -> Col.panel3
+                    else -> Col.panel2
+                }
+                if (!active && !on) w.fill.color = Col.well
+                w.canvas.drawRoundRect(cr, 3 * z, 3 * z, w.fill)
+                if (s == cur && row == 0) {
+                    w.fill.color = Col.text
+                    w.canvas.drawRect(cr.left, sy(l.y + HEAD + l.top + 1f), cr.right, sy(l.y + HEAD + l.top + 2.5f), w.fill)
+                }
+                if (visible(cr)) w.ctl(cr).tap = { app.setParam(n, p, (bits xor (1 shl s)).toFloat()); app.commit() }
             }
         }
     }
@@ -239,7 +289,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
             val (ax, ay) = outPos(s, c.so)
             val (bx, by) = inPos(d, c.di)
             val sum = s.n.voice && !d.n.voice
-            curve(sx(ax), sy(ay), sx(bx), sy(by), Defs.colour(s.n.def.cat), sum)
+            curve(sx(ax), sy(ay), sx(bx), sy(by), s.n.colour, sum)
         }
         cableDrag?.let { cd ->
             val l = byId[cd.node] ?: return
@@ -398,7 +448,7 @@ class PatchPage(w: WorkshopView) : Page(w) {
             }
             return
         }
-        if (pid == movePid) { cancelLong(); moveNode = null; movePid = -1; return }
+        if (pid == movePid) { cancelLong(); if (moveMoved) app.commit(); moveNode = null; movePid = -1; return }
         pans.remove(pid)
         if (pans.size < 2) pinchD0 = 0f
     }
@@ -432,16 +482,67 @@ class PatchPage(w: WorkshopView) : Page(w) {
     fun refit() { fitted = false }
 
     // ------------------------------------------------------------------ menus
-    private fun addMenu() {
-        val order = listOf("Source", "Mod", "Process", "FX", "I/O")
-        val defs = Defs.all.filter { d -> !(d.unique && patch.nodes.any { it.type == d.index }) }
+    // ------------------------------------------------------------------ module browser
+    var picker = false
+    private var pickCat = "All"
+    private val cats = listOf("All", "Source", "Mod", "Process", "Drums", "FX", "I/O")
+
+    private fun addModule(d: MDef) {
+        val cx = wx(area.centerX()) - 110f + (patch.nodes.size % 5) * 18f
+        val cy = wy(area.centerY()) - 80f + (patch.nodes.size % 5) * 18f
+        patch.add(d.key, cx, cy)
+        picker = false
+        app.graphChanged(sendParamsOf = patch.nodes.last())
+    }
+
+    private fun drawPicker() {
+        val c = w.canvas
+        w.fill.color = Col.alpha(Col.bg, 0xE0)
+        c.drawRect(area, w.fill)
+        w.ctl(RectF(area.left, area.top, area.right, area.bottom)).tap = { picker = false }
+        val pr = RectF(area.left + 16 * u, area.top + 10 * u, area.right - 16 * u, area.bottom - 10 * u)
+        w.box(pr, Col.panel, 12f)
+        w.ctl(pr)   // taps inside the panel don't close it
+        for ((i, cat) in cats.withIndex()) {
+            val r = RectF(pr.left + 12 * u, pr.top + (14 + i * 52) * u, pr.left + 140 * u, pr.top + (14 + i * 52 + 44) * u)
+            val col = if (cat == "All") Col.text else Defs.colour(cat)
+            w.box(r, if (pickCat == cat) Col.mix(Col.panel2, col, 0.45f) else Col.panel2, 8f)
+            w.fill.color = col
+            c.drawRect(r.left, r.top + 8 * u, r.left + 5 * u, r.bottom - 8 * u, w.fill)
+            w.textPx(if (cat == "Mod") "Modulation" else cat, r.left + 16 * u, r.centerY() + 5.5f * u, 15f * u, Col.text, bold = pickCat == cat)
+            w.ctl(r).tap = { pickCat = cat }
+        }
+        w.textPx("Tap to add · hold for help", pr.left + 14 * u, pr.bottom - 16 * u, 11.5f * u, Col.dim)
+        val order = listOf("Source", "Mod", "Process", "Drums", "FX", "I/O")
+        // one Output per patch; Touch only if the patch has none
+        val defs = Defs.all.filter { d -> !((d.unique || d.key == "touch") && patch.nodes.any { it.type == d.index }) }
+            .filter { pickCat == "All" || it.cat == pickCat }
             .sortedWith(compareBy({ order.indexOf(it.cat) }, { it.name }))
-        app.pick("Add module", defs.map { "${it.cat} · ${it.name}" }) { i ->
-            val d = defs[i]
-            val cx = wx(area.centerX()) - 110f + (patch.nodes.size % 5) * 18f
-            val cy = wy(area.centerY()) - 80f + (patch.nodes.size % 5) * 18f
-            patch.add(d.key, cx, cy)
-            app.graphChanged(sendParamsOf = patch.nodes.last())
+        val g = RectF(pr.left + 156 * u, pr.top + 14 * u, pr.right - 14 * u, pr.bottom - 14 * u)
+        val gap = 10 * u
+        var cols = 5
+        var rows = maxOf(1, (defs.size + cols - 1) / cols)
+        var th = minOf(118 * u, (g.height() - gap * (rows - 1)) / rows)
+        if (th < 76 * u) { cols = 6; rows = maxOf(1, (defs.size + cols - 1) / cols); th = minOf(118 * u, (g.height() - gap * (rows - 1)) / rows) }
+        val tw = (g.width() - gap * (cols - 1)) / cols
+        for ((i, d) in defs.withIndex()) {
+            val col = i % cols; val row = i / cols
+            val r = RectF(g.left + col * (tw + gap), g.top + row * (th + gap), g.left + col * (tw + gap) + tw, g.top + row * (th + gap) + th)
+            val acc = Defs.colour(d.cat)
+            w.box(r, Col.mix(Col.panel2, acc, 0.12f), 9f)
+            w.fill.color = acc
+            c.drawRoundRect(RectF(r.left, r.top, r.right, r.top + 6 * u), 3 * u, 3 * u, w.fill)
+            w.textPx(w.fit(d.name, 15f * u, tw - 44 * u), r.left + 10 * u, r.top + 26 * u, 15f * u, Col.text, bold = true)
+            val zr = RectF(r.right - 30 * u, r.top + 12 * u, r.right - 8 * u, r.top + 32 * u)
+            w.box(zr, if (d.defaultVoice) Col.violet else Col.sky, 4f)
+            w.textPx(if (d.defaultVoice) "V" else "G", zr.centerX(), zr.centerY() + 4.5f * u, 12f * u, Col.bg, Paint.Align.CENTER, true)
+            val lines = if (th > 90 * u) 2 else 1
+            for ((k, line) in w.wrap(d.help, 11.5f * u, tw - 20 * u, lines).withIndex())
+                w.textPx(line, r.left + 10 * u, r.top + (46 + k * 15) * u, 11.5f * u, Col.sub)
+            w.textPx("in ${d.ins.size} · out ${d.outs.size}", r.left + 10 * u, r.bottom - 9 * u, 11f * u, Col.dim)
+            val t = w.ctl(r)
+            t.tap = { addModule(d) }
+            t.long = { app.help(d) }
         }
     }
 
@@ -466,6 +567,9 @@ class PatchPage(w: WorkshopView) : Page(w) {
                 app.graphChanged(sendParamsOf = m)
                 app.sendSample(m)
             }
+        }
+        items.add("Colour…"); acts.add {
+            app.pick("Colour for ${d.name} ${n.id}", Defs.palette.map { it.first }) { i -> n.color = Defs.palette[i].second; app.commit() }
         }
         items.add("Disconnect all"); acts.add { patch.cables.removeAll { it.src == n.id || it.dst == n.id }; app.graphChanged() }
         items.add("Reset knobs"); acts.add { for (p in d.params) app.setParam(n, p.index, p.def) }

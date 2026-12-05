@@ -296,6 +296,48 @@ int main() {
         printf("LFO at level 0: peak %.5f\n", pk);
         if (pk > 0.001) { printf("  <-- CHECK LFO level\n"); fails++; }
     }
+    // 4d. drum sequencer driving all drum types
+    {
+        Engine e(sr);
+        G g;
+        int seq = g.add("drumseq"), mx = g.add("mix", 0), out = g.add("output");
+        int drums[8];
+        for (int t = 0; t < 8; t++) {
+            drums[t] = g.add("drum", 0);
+            g.cable(seq, t % 4, drums[t], 0);
+            g.cable(seq, 4, drums[t], 1);
+        }
+        for (int t = 0; t < 4; t++) g.cable(drums[t], 0, mx, t);
+        g.send(e);
+        for (int t = 0; t < 8; t++) e.setParam(drums[t], 0, (float)t);
+        // second mixer for the other four
+        G g2 = g;
+        int mx2 = g2.add("mix", 0);
+        for (int t = 4; t < 8; t++) g2.cable(drums[t], 0, mx2, t - 4);
+        g2.cable(mx, 0, out, 0); g2.cable(mx2, 0, out, 1);
+        g2.send(e);
+        for (int t = 0; t < 8; t++) e.setParam(drums[t], 0, (float)t);
+        e.setParam(seq, 3, (float)0xFFFF); e.setParam(seq, 7, 0.4f);
+        std::vector<float> o;
+        double cpu = run(e, o, sr, 4.f, false);
+        check("drum seq + 8 drum types", o, cpu);
+        wav("test/out_drums.wav", o, sr);
+        // each drum alone makes sound
+        for (int t = 0; t < 8; t++) {
+            Engine e2(sr);
+            G g3;
+            int sq = g3.add("drumseq"), d = g3.add("drum", 0), o3 = g3.add("output");
+            g3.cable(sq, 0, d, 0); g3.cable(d, 0, o3, 0);
+            g3.send(e2);
+            e2.setParam(d, 0, (float)t);
+            e2.setParam(sq, 0, (float)0xFFFF);
+            std::vector<float> oo;
+            run(e2, oo, sr, 1.f, false);
+            char nm[40]; snprintf(nm, sizeof nm, "  drum type %d", t);
+            check(nm, oo, 0.0, 0.002f);
+        }
+        printf("drum seq step out: %.3f\n", e.nodeOut(seq, 5));
+    }
     // 5. CPU: 8 voices of a heavier patch
     {
         Engine e(sr);
