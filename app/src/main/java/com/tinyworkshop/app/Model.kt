@@ -94,6 +94,7 @@ class Patch(var name: String) {
     val quick = ArrayList<Quick>()
     var voices = 8
     var glide = 0f          // seconds
+    var category = ""       // factory presets: the type they're listed under
     private var nextId = 1
 
     fun node(id: Int) = nodes.firstOrNull { it.id == id }
@@ -169,7 +170,7 @@ class Patch(var name: String) {
     // ---- JSON (modules by key, params and ports by name, so old patches survive new versions)
     fun toJson(): JSONObject {
         val o = JSONObject()
-        o.put("name", name); o.put("voices", voices); o.put("glide", glide.toDouble()); o.put("version", 1)
+        o.put("name", name); o.put("category", category); o.put("voices", voices); o.put("glide", glide.toDouble()); o.put("version", 1)
         val ns = JSONArray()
         for (n in nodes) {
             val d = n.def
@@ -202,6 +203,7 @@ class Patch(var name: String) {
     companion object {
         fun fromJson(o: JSONObject): Patch {
             val p = Patch(o.optString("name", "Patch"))
+            p.category = o.optString("category", "")
             p.voices = o.optInt("voices", 8).coerceIn(1, 8)
             p.glide = o.optDouble("glide", 0.0).toFloat()
             val ns = o.optJSONArray("nodes") ?: JSONArray()

@@ -326,31 +326,39 @@ class MainActivity : Activity(), SensorEventListener {
         view.invalidate()
     }
 
+    /** presets by type, your saved patches, and save / delete / empty */
     fun patchMenu() {
-        val factory = Factory.all
         val user = userPatches()
-        val names = factory.map { "★ ${it.name}" } + user.map { it.name.removeSuffix(".json") }
-        dialog().setTitle("Patches")
-            .setItems(names.toTypedArray()) { _, i ->
-                try {
-                    if (i < factory.size) load(factory[i])
-                    else load(Patch.fromJson(JSONObject(user[i - factory.size].readText())))
-                } catch (e: Exception) { toast("Could not load: ${e.message}") }
+        val cats = Factory.categories.filter { c -> Factory.all.any { it.category == c } }
+        val items = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (user.isNotEmpty()) { items.add("★ My patches (${user.size})"); acts.add { userPatchMenu(user) } }
+        for (c in cats) {
+            val list = Factory.all.filter { it.category == c }
+            items.add("$c (${list.size})")
+            acts.add { pick(c, list.map { it.name }) { i -> load(list[i]) } }
+        }
+        items.add("💾 Save current patch as…"); acts.add {
+            ask("Save patch as", patch.name) { n ->
+                patch.name = n
+                try { File(patchDir, safeName(n) + ".json").writeText(patch.toJson().toString(2)); toast("Saved \"$n\" in My patches") }
+                catch (e: Exception) { toast("Save failed: ${e.message}") }
             }
-            .setPositiveButton("Save as…") { _, _ ->
-                ask("Save patch as", patch.name) { n ->
-                    patch.name = n
-                    try { File(patchDir, safeName(n) + ".json").writeText(patch.toJson().toString(2)); toast("Saved \"$n\"") }
-                    catch (e: Exception) { toast("Save failed: ${e.message}") }
-                }
+        }
+        items.add("Empty patch"); acts.add { load(Patch.blank()) }
+        dialog().setTitle("Patches").setItems(items.toTypedArray()) { _, i -> acts[i](); view.invalidate() }.show()
+    }
+
+    private fun userPatchMenu(user: List<File>) {
+        val names = user.map { it.name.removeSuffix(".json") }
+        dialog().setTitle("My patches")
+            .setItems(names.toTypedArray()) { _, i ->
+                try { load(Patch.fromJson(JSONObject(user[i].readText()))) } catch (e: Exception) { toast("Could not load: ${e.message}") }
             }
             .setNeutralButton("Delete…") { _, _ ->
-                if (user.isEmpty()) toast("No saved patches yet")
-                else pick("Delete which patch?", user.map { it.name.removeSuffix(".json") }) { j ->
-                    confirm("Delete \"${user[j].name.removeSuffix(".json")}\"?", "Delete") { user[j].delete() }
-                }
+                pick("Delete which patch?", names) { j -> confirm("Delete \"${names[j]}\"?", "Delete") { user[j].delete() } }
             }
-            .setNegativeButton("Empty") { _, _ -> load(Patch.blank()) }
+            .setNegativeButton("Back") { _, _ -> patchMenu() }
             .show()
     }
 
@@ -383,6 +391,7 @@ class MainActivity : Activity(), SensorEventListener {
             add("Normalize") { normalize(k) }
             add("Export WAV…") { exportSlot(k) }
         }
+        if (st == T.PLAY) add("Edit audio (silence, fade, reverse, copy…)") { view.tapePage.openEditor(k) }
         add("Import WAV…") { importSlot(k) }
         add("Reset edits (trim, nudge, speed, reverse)") {
             tapeSet.setS(k, T.START, 0f); tapeSet.setS(k, T.END, 1f); tapeSet.setS(k, T.NUDGE, 0f)
@@ -395,7 +404,7 @@ class MainActivity : Activity(), SensorEventListener {
         pick("Loop ${k + 1}", items) { acts[it]() }
     }
 
-    private fun readSlot(k: Int): Pair<FloatArray, FloatArray>? {
+    fun readSlot(k: Int): Pair<FloatArray, FloatArray>? {
         val len = status[St.SLOT0 + k * St.SLOT_N + St.S_LEN].toInt()
         if (len <= 0) return null
         val l = FloatArray(len); val r = FloatArray(len)

@@ -17,6 +17,10 @@ For Android tablets (landscape). TinyWorkshop combines the patching from TinyRac
 
 **REPEAT** (top bar) retriggers the last note you played on a timer, so you can hear the attack while you edit a patch. Hold it to change the rate or note length, or to turn on latch (the old HOLD).
 
+## Presets
+
+The patch menu lists about 45 factory presets by type: starting points, bass, lead, pad, keys, pluck, bell & metal, texture & FX, drums, sequenced, and input & tape. They're dry (no reverb or delay), so they make good starting points. Your own saved patches are under *My patches*.
+
 ## Polyphony: the voice zone
 
 A patch is a template for one voice. Each module runs in one of two zones:
@@ -71,6 +75,13 @@ Recording works like this:
 - **Sources:** you can record the synth, the audio input, both, or everything. *Everything* resamples the other loops too, so you can bounce them down.
 
 Editing:
+
+- **✎ on a lane** opens the loop editor: the whole loop full width with a grid. Drag to select, or tap to select one grid cell. Then:
+  - **Silence**, **Fade in**, **Fade out**, **Reverse**, **−3 dB**, **+3 dB**, **Normalize**;
+  - **Stutter**: repeats the first grid cell across the selection;
+  - **Copy**, **Paste** and **Fill** (repeats the copied part across the selection).
+  
+  The loop's length never changes, and the editor has its own undo.
 
 - Trim a loop with the handles.
 - Drag the middle of a waveform to slide the loop in time.

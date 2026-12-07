@@ -103,7 +103,8 @@ class TapePage(w: WorkshopView) : Page(w) {
         // lanes
         val top = 204f
         val lh = (792f - top) / T.SLOTS
-        for (k in 0 until T.SLOTS) lane(k, top + k * lh, lh - 4f)
+        if (editSlot >= 0) drawEditor(top)
+        else for (k in 0 until T.SLOTS) lane(k, top + k * lh, lh - 4f)
     }
 
     private fun lane(k: Int, y: Float, h: Float) {
@@ -201,7 +202,11 @@ class TapePage(w: WorkshopView) : Page(w) {
         w.bar(w.rect(1076f, r2, 140f, bh), pl, pan, true, Col.sky).also {
             it.get = { ts.slot[k][T.PAN] }; it.set = { v -> ts.setS(k, T.PAN, v) }; it.dbl = { ts.setS(k, T.PAN, 0.5f) }
         }
-        w.button(w.rect(1222f, y + 4f, 44f, h - 8f), "⋯", size = 20f) { app.slotMenu(k) }
+        val hh = (h - 12f) / 2f
+        w.button(w.rect(1222f, y + 4f, 44f, hh), "✎", state == T.PLAY, Col.amber, 15f) {
+            if (state == T.PLAY) openEditor(k) else app.toast("Record a loop first")
+        }
+        w.button(w.rect(1222f, y + 8f + hh, 44f, hh), "⋯", size = 17f) { app.slotMenu(k) }
     }
 
     private fun handle(wr: RectF, k: Int, p: Int, v: Float) {
@@ -267,4 +272,226 @@ class TapePage(w: WorkshopView) : Page(w) {
             w.canvas.drawRect(x, cy - pk[i * 2] * sc, x + bw * 0.8f + 0.5f, cy + pk[i * 2 + 1] * sc + 1f, w.fill)
         }
     }
+
+    // ================================================================== loop editor
+    // Edits the recorded audio of one loop in place; the loop length never changes.
+    var editSlot = -1
+        private set
+    private var edL = FloatArray(0)
+    private var edR = FloatArray(0)
+    private var selA = 0
+    private var selB = 0
+    private var gridIdx = 3
+    private val gridDivs = listOf(0, 4, 8, 16, 32, 64)          // grid cells per loop (0 = off)
+    private val history = ArrayList<Pair<FloatArray, FloatArray>>()
+    private var clipL: FloatArray? = null
+    private var clipR: FloatArray? = null
+    private val EB = 1200
+    private val edPeaks = FloatArray(EB * 2)
+    private val waveR = RectF()
+    private var dragPid = -1
+    private var dragFrom = 0f
+    private var dragMoved = false
+
+    fun openEditor(k: Int) {
+        val st = app.status[St.SLOT0 + k * St.SLOT_N].toInt()
+        if (st != T.PLAY) { app.toast("Stop recording or overdubbing first"); return }
+        val (l, r) = app.readSlot(k) ?: return
+        edL = l; edR = r
+        editSlot = k
+        selA = 0; selB = 0
+        history.clear()
+        computeEdPeaks()
+        w.invalidate()
+    }
+
+    fun closeEditor() { editSlot = -1; history.clear(); edL = FloatArray(0); edR = FloatArray(0); w.invalidate() }
+
+    override fun leave() { if (editSlot >= 0) closeEditor() }
+
+    private fun computeEdPeaks() {
+        edPeaks.fill(0f)
+        val n = edL.size
+        if (n == 0) return
+        for (i in 0 until n) {
+            val b = (i.toLong() * EB / n).toInt()
+            val v = (edL[i] + edR[i]) * 0.5f
+            if (v > edPeaks[b * 2]) edPeaks[b * 2] = v
+            if (-v > edPeaks[b * 2 + 1]) edPeaks[b * 2 + 1] = -v
+        }
+    }
+
+    private fun gridFrames(): Int { val d = gridDivs[gridIdx]; return if (d == 0) 0 else maxOf(1, edL.size / d) }
+    private fun snap(f: Int, up: Boolean): Int {
+        val g = gridFrames()
+        if (g <= 0) return f.coerceIn(0, edL.size)
+        val c = if (up) ((f + g - 1) / g) * g else (f / g) * g
+        return c.coerceIn(0, edL.size)
+    }
+    private fun frameAt(x: Float) = (((x - waveR.left) / waveR.width()).coerceIn(0f, 1f) * edL.size).toInt()
+    private val hasSel get() = selB > selA
+
+    private fun drawEditor(top: Float) {
+        val k = editSlot
+        val s = app.status
+        if (s[St.SLOT0 + k * St.SLOT_N].toInt() != T.PLAY) { closeEditor(); return }
+        val pr = w.rect(10f, top, 1260f, 792f - top)
+        w.box(pr, Col.panel, 10f)
+        val n = edL.size
+        val secs = n / Native.sampleRate().toFloat()
+        w.text("Edit loop ${k + 1}  ·  %.2f s".format(secs), pr.left + 16 * u, pr.top + 28 * u, 16f, Col.text, bold = true)
+        val selTxt = if (hasSel) "selected %.3f – %.3f s".format(selA / Native.sampleRate().toFloat(), selB / Native.sampleRate().toFloat())
+            else "drag across the waveform to select · tap selects one grid cell"
+        w.text(selTxt, pr.left + 300 * u, pr.top + 28 * u, 13f, if (hasSel) Col.amber else Col.sub)
+        w.button(w.rect(1150f, top + 8f, 110f, 34f), "Done", true, Col.moss, 14f) { closeEditor() }
+
+        // waveform
+        waveR.set(pr.left + 14 * u, pr.top + 46 * u, pr.right - 14 * u, pr.top + 300 * u)
+        w.box(waveR, Col.well, 6f)
+        val g = gridDivs[gridIdx]
+        if (g > 0) {
+            for (i in 1 until g) {
+                val x = waveR.left + waveR.width() * i / g
+                w.fill.color = if (i % 4 == 0) Col.panel3 else Col.panel2
+                w.canvas.drawRect(x - 0.5f * u, waveR.top, x + 0.5f * u, waveR.bottom, w.fill)
+            }
+        }
+        if (hasSel) {
+            w.fill.color = Col.alpha(Col.amber, 0x40)
+            w.canvas.drawRect(waveR.left + waveR.width() * selA / n, waveR.top, waveR.left + waveR.width() * selB / n, waveR.bottom, w.fill)
+        }
+        var mx = 0.05f
+        for (v in edPeaks) if (v > mx) mx = v
+        val sc = (waveR.height() / 2 - 4 * u) / mx
+        val bw = waveR.width() / EB
+        w.fill.color = Col.moss
+        for (i in 0 until EB) {
+            val x = waveR.left + i * bw
+            w.canvas.drawRect(x, waveR.centerY() - edPeaks[i * 2] * sc, x + bw + 0.3f, waveR.centerY() + edPeaks[i * 2 + 1] * sc + 1f, w.fill)
+        }
+        // playhead (where in the recorded audio the loop is playing now)
+        val sp = ts.slot[k]
+        val ph = s[St.SLOT0 + k * St.SLOT_N + St.S_PHASE]
+        val f = if (sp[T.REV] > 0.5f) sp[T.END] - ph * (sp[T.END] - sp[T.START]) else sp[T.START] + ph * (sp[T.END] - sp[T.START])
+        w.stroke.color = Col.text; w.stroke.strokeWidth = 2 * u
+        val px = waveR.left + waveR.width() * f
+        w.canvas.drawLine(px, waveR.top, px, waveR.bottom, w.stroke)
+
+        // tools
+        val y1 = pr.top + 316f * u
+        val bw2 = 112f; val gap = 8f
+        fun tool(i: Int, row: Int, label: String, needSel: Boolean = true, accent: Int = Col.amber, act: () -> Unit) {
+            val r = RectF((pr.left / u + 14f + i * (bw2 + gap)) * u, y1 + row * 52f * u, (pr.left / u + 14f + i * (bw2 + gap) + bw2) * u, y1 + (row * 52f + 44f) * u)
+            w.button(r, label, false, accent, 13.5f) {
+                if (needSel && !hasSel) app.toast("Select part of the loop first") else act()
+            }
+            if (needSel && !hasSel) { w.fill.color = Col.alpha(Col.bg, 0x80); w.canvas.drawRoundRect(r, 7 * u, 7 * u, w.fill) }
+        }
+        tool(0, 0, "Silence") { edit { a, b -> for (i in a until b) { edL[i] = 0f; edR[i] = 0f } } }
+        tool(1, 0, "Fade in") { edit { a, b -> val len = (b - a).toFloat(); for (i in a until b) { val g2 = (i - a) / len; edL[i] *= g2; edR[i] *= g2 } } }
+        tool(2, 0, "Fade out") { edit { a, b -> val len = (b - a).toFloat(); for (i in a until b) { val g2 = 1f - (i - a) / len; edL[i] *= g2; edR[i] *= g2 } } }
+        tool(3, 0, "Reverse") { edit { a, b -> edL.reverse(a, b); edR.reverse(a, b) } }
+        tool(4, 0, "−3 dB") { edit { a, b -> for (i in a until b) { edL[i] *= 0.708f; edR[i] *= 0.708f } } }
+        tool(5, 0, "+3 dB") { edit { a, b -> for (i in a until b) { edL[i] *= 1.413f; edR[i] *= 1.413f } } }
+        tool(6, 0, "Normalize") {
+            edit { a, b ->
+                var pk = 1e-6f
+                for (i in a until b) pk = maxOf(pk, abs(edL[i]), abs(edR[i]))
+                val g2 = 0.9f / pk
+                for (i in a until b) { edL[i] *= g2; edR[i] *= g2 }
+            }
+        }
+        tool(7, 0, "Stutter") {
+            // repeat the first grid cell (or first 1/8 of the selection) across the selection
+            edit { a, b ->
+                val unit = maxOf(64, if (gridFrames() > 0) minOf(gridFrames(), b - a) else (b - a) / 8)
+                for (i in a + unit until b) { edL[i] = edL[a + (i - a) % unit]; edR[i] = edR[a + (i - a) % unit] }
+            }
+        }
+        tool(0, 1, "Copy") {
+            clipL = edL.copyOfRange(selA, selB); clipR = edR.copyOfRange(selA, selB)
+            app.toast("Copied %.3f s".format((selB - selA) / Native.sampleRate().toFloat()))
+        }
+        tool(1, 1, "Paste") {
+            val cl = clipL; val cr = clipR
+            if (cl == null || cr == null) app.toast("Copy something first")
+            else edit(declick = true, range = selA to minOf(edL.size, selA + cl.size)) { a, b -> for (i in a until b) { edL[i] = cl[i - a]; edR[i] = cr!![i - a] } }
+        }
+        tool(2, 1, "Fill") {
+            // repeat the copied part across the whole selection
+            val cl = clipL; val cr = clipR
+            if (cl == null || cr == null || cl.isEmpty()) app.toast("Copy something first")
+            else edit { a, b -> for (i in a until b) { edL[i] = cl[(i - a) % cl.size]; edR[i] = cr!![(i - a) % cl.size] } }
+        }
+        tool(3, 1, "Select all", needSel = false, accent = Col.sky) { selA = 0; selB = edL.size }
+        tool(4, 1, "Clear sel.", needSel = false, accent = Col.sky) { selA = 0; selB = 0 }
+        val gl = if (gridDivs[gridIdx] == 0) "Grid: off" else "Grid: ${gridDivs[gridIdx]}"
+        tool(5, 1, gl, needSel = false, accent = Col.sky) { gridIdx = (gridIdx + 1) % gridDivs.size }
+        tool(6, 1, if (history.isEmpty()) "Undo" else "Undo (${history.size})", needSel = false, accent = Col.clay) { undoEdit() }
+        w.text("Edits replace the loop's audio right away; its length stays the same. Grid = cells per loop.",
+            pr.left + 14 * u, y1 + 124 * u, 12f, Col.dim)
+    }
+
+    /** apply an edit to the selection (or a given range), keep undo, and send the audio to the tape */
+    private fun edit(declick: Boolean = true, range: Pair<Int, Int>? = null, op: (Int, Int) -> Unit) {
+        val (a, b) = range ?: (selA to selB)
+        if (b <= a) return
+        history.add(edL.copyOf() to edR.copyOf())
+        if (history.size > 4) history.removeAt(0)
+        op(a, b)
+        if (declick) {
+            // 2 ms crossfade back into the untouched audio at both edges
+            val old = history.last()
+            val ramp = minOf((b - a) / 4, (0.002f * Native.sampleRate()).toInt())
+            for (j in 0 until ramp) {
+                val t = j / ramp.toFloat()
+                val i1 = a + j; val i2 = b - 1 - j
+                edL[i1] = old.first[i1] * (1 - t) + edL[i1] * t; edR[i1] = old.second[i1] * (1 - t) + edR[i1] * t
+                edL[i2] = old.first[i2] * (1 - t) + edL[i2] * t; edR[i2] = old.second[i2] * (1 - t) + edR[i2] * t
+            }
+        }
+        commitEdit()
+    }
+
+    private fun commitEdit() {
+        Native.tapeFill(editSlot, edL, edR, edL.size, -1f)
+        app.slotVersion[editSlot]++
+        computeEdPeaks()
+        w.invalidate()
+    }
+
+    private fun undoEdit() {
+        if (history.isEmpty()) { app.toast("Nothing to undo"); return }
+        val (l, r) = history.removeAt(history.size - 1)
+        edL = l; edR = r
+        commitEdit()
+    }
+
+    // selection by dragging on the waveform
+    override fun down(pid: Int, x: Float, y: Float, z: Float): Boolean {
+        if (editSlot < 0 || !waveR.contains(x, y) || dragPid >= 0) return false
+        dragPid = pid; dragFrom = x; dragMoved = false
+        return true
+    }
+
+    override fun move(pid: Int, x: Float, y: Float, z: Float) {
+        if (pid != dragPid) return
+        if (!dragMoved && abs(x - dragFrom) < 8 * u) return
+        dragMoved = true
+        val f0 = frameAt(dragFrom); val f1 = frameAt(x)
+        selA = snap(minOf(f0, f1), false); selB = snap(maxOf(f0, f1), true)
+    }
+
+    override fun up(pid: Int, x: Float, y: Float) {
+        if (pid != dragPid) return
+        dragPid = -1
+        if (!dragMoved && x >= 0) {
+            // a tap selects the grid cell under the finger (1/16 of the loop when the grid is off)
+            val g = if (gridFrames() > 0) gridFrames() else maxOf(1, edL.size / 16)
+            val f = frameAt(x)
+            selA = (f / g) * g; selB = minOf(edL.size, selA + g)
+        }
+    }
+
+    override fun cancel() { dragPid = -1 }
 }
