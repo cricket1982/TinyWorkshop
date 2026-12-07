@@ -19,7 +19,7 @@ For Android tablets (landscape). TinyWorkshop combines the patching from TinyRac
 
 ## Presets
 
-The patch menu lists about 45 factory presets by type: starting points, bass, lead, pad, keys, pluck, bell & metal, texture & FX, drums, sequenced, and input & tape. They're dry (no reverb or delay), so they make good starting points. Your own saved patches are under *My patches*.
+The patch menu lists 54 factory presets by type: starting points, bass, lead, pad, keys, pluck, bell & metal, texture & FX, drums, sequenced, and input & tape. They're dry (no reverb or delay), so they make good starting points. Your own saved patches are under *My patches*.
 
 ## Polyphony: the voice zone
 
