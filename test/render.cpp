@@ -75,7 +75,7 @@ int main() {
     {
         Engine e(sr);
         G g;
-        int touch = g.add("touch"), vco = g.add("vco"), vcf = g.add("vcf"), env = g.add("env"), pan = g.add("pan"), rv = g.add("reverb"), out = g.add("output");
+        int touch = g.add("touch"), vco = g.add("vco"), vcf = g.add("vcf"), env = g.add("env"), pan = g.add("pan"), rv = g.add("aw.Galactic"), out = g.add("output");
         g.cable(vco, 2, vcf, 0);
         g.cable(touch, 5, vcf, 1);
         g.cable(vcf, 0, env, 2);
@@ -206,12 +206,12 @@ int main() {
     {
         Engine e(sr);
         G g;
-        int seq = g.add("seq"), vco = g.add("vco", 0), env = g.add("env", 0), dl = g.add("delay"), out = g.add("output");
+        int seq = g.add("seq"), vco = g.add("vco", 0), env = g.add("env", 0), dl = g.add("aw.TapeDelay2"), out = g.add("output");
         g.cable(seq, 0, vco, 0); g.cable(seq, 1, env, 0); g.cable(vco, 3, env, 2);
         g.cable(env, 2, dl, 0); g.cable(dl, 0, out, 0); g.cable(dl, 1, out, 1);
         g.send(e);
         e.setTapeParam(TP_MODE, 1); e.setTapeParam(TP_BPM, 100); e.setTapeParam(TP_BARS, 1); e.setTapeParam(TP_COUNTIN, 0);
-        e.setParam(dl, 1, 2);
+        e.setParam(dl, 1, 0.4f);   // TapeDelay2 regen
         e.tapeCmd(TC_REC, 2);
         std::vector<float> o;
         double cpu = run(e, o, sr, 3.f, false);
@@ -380,7 +380,7 @@ int main() {
         Engine e(sr);
         G g;
         int touch = g.add("touch"), c1 = g.add("core"), c2 = g.add("vco"), fn = g.add("func"), f = g.add("vcf"), lpg = g.add("lpg"), cmb = g.add("comb"), pan = g.add("pan");
-        int dl = g.add("delay"), rv = g.add("reverb"), out = g.add("output");
+        int dl = g.add("aw.TapeDelay2"), rv = g.add("aw.Galactic"), out = g.add("output");
         g.cable(c2, 0, c1, 4); g.cable(fn, 1, c1, 1); g.cable(touch, 6, f, 1);
         g.cable(c1, 0, f, 0); g.cable(f, 0, cmb, 0); g.cable(cmb, 0, lpg, 0); g.cable(lpg, 0, pan, 0);
         g.cable(pan, 0, dl, 0); g.cable(pan, 1, dl, 1); g.cable(dl, 0, rv, 0); g.cable(dl, 1, rv, 1); g.cable(rv, 0, out, 0); g.cable(rv, 1, out, 1);

@@ -4,7 +4,8 @@
 #include "module.h"
 #include "cores.h"
 #include "modsrc.h"
-#include "fx.h"
+#include "third_party/airwindows/airwin_consolidated_base.h"
+#include <memory>
 #include <atomic>
 
 static std::atomic<uint32_t> gSeed{12345};
@@ -513,29 +514,34 @@ struct MPan : Module {
     }
 };
 
-static const float kDelayBeats[] = {0, 0.25f, 0.5f, 0.75f, 1.f, 1.5f, 2.f, 4.f};
-
-struct MDelay : Module {
-    TapeDelay d;
-    void init(float s) override { Module::init(s); d.init(s); }
-    void reset() override { Module::reset(); }
-    void process(const Ctx &c) override {
-        float l = in[0], r = has(1) ? in[1] : in[0];
-        float t = p(0);
-        int sync = std::max(0, std::min(7, this->c(1)));
-        if (sync > 0) t = kDelayBeats[sync] * 60.f / std::max(20.f, c.tr->bpm);
-        d.tick(l, r, clampf(t, 0.005f, 2.5f), clampf(p(2), 0.f, 1.05f), pv[3], p(4), pv[5]);
-        out[0] = l; out[1] = r;
+// An Airwindows effect as a module. Effects work in blocks, so this one runs 16 samples behind its input.
+struct MAir : Module {
+    int fx = 0;
+    std::unique_ptr<AirwinConsolidatedBase> e;
+    static constexpr int B = 16;
+    float qL[B] = {0}, qR[B] = {0}, pL[B] = {0}, pR[B] = {0}, last[awfx::MAX_PARAMS];
+    int qi = 0;
+    explicit MAir(int f) : fx(f) {}
+    void init(float s) override {
+        Module::init(s);
+        e.reset(awfx::create(fx, s));
+        for (float &x : last) x = -1.f;
     }
-};
-
-struct MReverb : Module {
-    Reverb rv;
-    void init(float s) override { Module::init(s); rv.init(s); }
+    void reset() override { Module::reset(); std::memset(qL, 0, sizeof qL); std::memset(qR, 0, sizeof qR); std::memset(pL, 0, sizeof pL); std::memset(pR, 0, sizeof pR); }
     void process(const Ctx &) override {
-        float l = in[0], r = has(1) ? in[1] : in[0];
-        rv.tick(l, r, pv[0], pv[1], pv[2]);
-        out[0] = l; out[1] = r;
+        qL[qi] = in[0]; qR[qi] = has(1) ? in[1] : in[0];
+        out[0] = pL[qi]; out[1] = pR[qi];
+        if (++qi < B) return;
+        qi = 0;
+        if (!e) { std::memcpy(pL, qL, sizeof qL); std::memcpy(pR, qR, sizeof qR); return; }
+        int np = awfx::numParams(fx);
+        for (int i = 0; i < np; i++) { float v = n(i); if (v != last[i]) { last[i] = v; e->setParameter(i, v); } }
+        float *ins[2] = {qL, qR}, *outs[2] = {pL, pR};
+        e->processReplacing(ins, outs, B);
+        for (int i = 0; i < B; i++) {
+            if (!std::isfinite(pL[i]) || !std::isfinite(pR[i])) { pL[i] = pR[i] = 0.f; }
+            pL[i] = clampf(pL[i], -8.f, 8.f); pR[i] = clampf(pR[i], -8.f, 8.f);
+        }
     }
 };
 
@@ -885,12 +891,22 @@ static std::vector<ModuleDef> build() {
         mk<MDrumSeq>());
 
     // ---- effects
-    add("delay", "Tape Delay", "FX", Z_GLOBAL,
-        {pExp("Time", expN(0.4f, 0.01f, 2.5f), 0.01f, 2.5f, "s"), pChoice("Sync", {"Free", "1/16", "1/8", "1/8 dot", "1/4", "1/4 dot", "1/2", "1 bar"}),
-         pLin("Feedback", 0.45f, 0, 1.05f), pLin("Wow", 0.2f), pExp("Tone", 0.6f, 300, 16000, "Hz"), pLin("Mix", 0.35f)},
-        {in("L"), in("R"), in("Time", 0), in("Fb", 2)}, {"L", "R"}, "Stereo tape echo with wow and a darkening feedback path.", mk<MDelay>());
-    add("reverb", "Reverb", "FX", Z_GLOBAL, {pLin("Size", 0.6f), pLin("Damp", 0.4f), pLin("Mix", 0.3f)},
-        {in("L"), in("R")}, {"L", "R"}, "Stereo reverb (8-line feedback delay network).", mk<MReverb>());
+    // Airwindows (MIT): every effect is its own module, every parameter has a CV input.
+    // help = "<Airwindows category> · <description>" (the module browser groups them by that category)
+    for (int f = 1; f <= awfx::count(); f++) {
+        std::vector<ParamDef> ps;
+        std::vector<InDef> ins = {in("L"), in("R")};
+        for (int k = 0; k < awfx::numParams(f); k++) {
+            ParamDef d = pLin(awfx::paramName(f, k).c_str(), awfx::paramDefault(f, k, true), 0, 1, "");
+            d.awFx = f; d.awP = k;
+            ps.push_back(d);
+            ins.push_back(in(d.name.c_str(), k));
+        }
+        std::string help = std::string(awfx::category(f)) + " · " + awfx::description(f) +
+                           (awfx::heavy(f) ? " Heavy on CPU: best kept global." : "");
+        std::string key = std::string("aw.") + awfx::name(f);
+        add(key.c_str(), awfx::name(f), "Airwindows", Z_GLOBAL, ps, ins, {"L", "R"}, help.c_str(), [f]() -> Module * { return new MAir(f); });
+    }
 
     // ---- I/O
     add("audioin", "Audio In", "I/O", Z_GLOBAL_ONLY, {pGain("Gain", 0.5f, 4.f)}, {}, {"L", "R"},

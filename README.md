@@ -49,7 +49,7 @@ So the basic poly voice is just VCO → Filter → Env + VCA → Output. Set the
 | Mod | Env + VCA (CV for every stage), Function (envelope or LFO up to audio rate), LFO (tempo sync, with its own Level), Chaos, Sample+Hold, Clock, Sequencer, Quantizer, Math |
 | Process | Filter (LP/BP/HP/notch), Low Pass Gate, VCA, Mixer, Wavefolder, Ring Mod, Drive + Crush, Comb, Crossfade, Pan |
 | Drums | Drum (kick, snare, hats, clap, tom, rim, cowbell), Drum Seq (4 tracks + accent, 16 steps, swing, probability) |
-| FX | Tape Delay, Reverb |
+| Airwindows | 280 effects by Chris Johnson (MIT): reverbs, delays, tape, saturation, filters, dynamics, lo-fi, amp sims and more, grouped by their Airwindows category. Every parameter has a CV input. Effects run 16 samples behind their input. |
 | I/O | Audio In, Tape Out (plays a loop into the patch), Output |
 
 Some inputs are CV inputs, shown with a violet ring. When you patch one, a depth knob (±) appears on the module.
@@ -110,3 +110,8 @@ The Macro Osc module is Mutable Instruments Plaits by Emilie Gillet (MIT licence
 MI=app/src/main/cpp/third_party/mi
 g++ -std=c++17 -O2 -DTEST -w -I app/src/main/cpp -I $MI test/render.cpp app/src/main/cpp/engine.cpp app/src/main/cpp/modules.cpp app/src/main/cpp/plaits_module.cpp $(find $MI -name '*.cc') -o test/render && ./test/render
 ```
+
+## Airwindows
+`app/src/main/cpp/third_party/airwindows` holds 280 effects by Chris Johnson (airwindows.com, MIT license),
+taken from Paul Walker's airwin2rack (MIT). `tools/gen_airwindows.py` regenerates that folder.
+Saved patches that used the old built-in Tape Delay or Reverb load with TapeDelay2 or Galactic in their place.

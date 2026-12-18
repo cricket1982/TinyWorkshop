@@ -5,9 +5,10 @@
 #include <vector>
 #include <functional>
 #include <cstdio>
+#include "awfx/awfx.h"
 
 constexpr int MAX_VOICES = 8;
-constexpr int MAX_IN = 12;
+constexpr int MAX_IN = 16;
 constexpr int MAX_OUT = 10;
 constexpr int MAX_PARAM = 32;
 constexpr int TAPE_SLOTS = 8;
@@ -23,6 +24,7 @@ struct ParamDef {
     std::string unit;                 // "%", "Hz", "s", "st", "x", "" ...
     std::vector<std::string> choices;
     float l2lo = 0, l2r = 0;          // exp mapping cache
+    int awFx = 0, awP = -1;           // Airwindows parameter: value text comes from the effect itself
     bool bipolarKnob() const { return type == M_BIP || type == M_SEMI; }
 };
 
@@ -63,6 +65,7 @@ inline std::string fmtNum(float x, int dec) {
 }
 
 inline std::string paramTextFor(const ParamDef &d, float v) {
+    if (d.awFx) return awfx::paramDisplay(d.awFx, d.awP, v);
     if (d.type == M_PATTERN) {
         int bits = (int)v;
         std::string s;

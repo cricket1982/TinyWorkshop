@@ -485,7 +485,8 @@ class PatchPage(w: WorkshopView) : Page(w) {
     // ------------------------------------------------------------------ module browser
     var picker = false
     private var pickCat = "All"
-    private val cats = listOf("All", "Source", "Mod", "Process", "Drums", "FX", "I/O")
+    private val cats = listOf("All", "Source", "Mod", "Process", "Drums", "I/O", "Airwindows")
+    private var awCat = ""
 
     private fun addModule(d: MDef) {
         val cx = wx(area.centerX()) - 110f + (patch.nodes.size % 5) * 18f
@@ -513,12 +514,28 @@ class PatchPage(w: WorkshopView) : Page(w) {
             w.ctl(r).tap = { pickCat = cat }
         }
         w.textPx("Tap to add · hold for help", pr.left + 14 * u, pr.bottom - 16 * u, 11.5f * u, Col.dim)
-        val order = listOf("Source", "Mod", "Process", "Drums", "FX", "I/O")
+        val order = listOf("Source", "Mod", "Process", "Drums", "I/O")
+        // Airwindows: 280 effects, so they get their own category row and stay out of "All"
+        var gTop = pr.top + 14 * u
+        if (pickCat == "Airwindows") {
+            val subs = Defs.awCategories
+            if (awCat !in subs) awCat = subs.firstOrNull() ?: ""
+            val left = pr.left + 156 * u
+            val cw = (pr.right - 14 * u - left) / 7f
+            for ((i, sc) in subs.withIndex()) {
+                val r = RectF(left + (i % 7) * cw, gTop + (i / 7) * 38 * u, left + (i % 7) * cw + cw - 6 * u, gTop + (i / 7) * 38 * u + 32 * u)
+                w.box(r, if (awCat == sc) Col.mix(Col.panel2, Defs.colour("Airwindows"), 0.5f) else Col.panel2, 6f)
+                w.textPx(w.fit(sc, 13f * u, cw - 14 * u), r.left + 8 * u, r.centerY() + 4.5f * u, 13f * u, Col.text, bold = awCat == sc)
+                w.ctl(r).tap = { awCat = sc }
+            }
+            gTop += ((subs.size + 6) / 7) * 38 * u + 8 * u
+        }
         // one Output per patch; Touch only if the patch has none
         val defs = Defs.all.filter { d -> !((d.unique || d.key == "touch") && patch.nodes.any { it.type == d.index }) }
-            .filter { pickCat == "All" || it.cat == pickCat }
-            .sortedWith(compareBy({ order.indexOf(it.cat) }, { it.name }))
-        val g = RectF(pr.left + 156 * u, pr.top + 14 * u, pr.right - 14 * u, pr.bottom - 14 * u)
+            .filter { if (pickCat == "All") it.cat != "Airwindows" else it.cat == pickCat }
+            .filter { pickCat != "Airwindows" || Defs.awCategory(it) == awCat }
+            .sortedWith(compareBy({ order.indexOf(it.cat) }, { if (it.cat == "Airwindows") "" else it.name }))
+        val g = RectF(pr.left + 156 * u, gTop, pr.right - 14 * u, pr.bottom - 14 * u)
         val gap = 10 * u
         var cols = 5
         var rows = maxOf(1, (defs.size + cols - 1) / cols)
@@ -537,7 +554,8 @@ class PatchPage(w: WorkshopView) : Page(w) {
             w.box(zr, if (d.defaultVoice) Col.violet else Col.sky, 4f)
             w.textPx(if (d.defaultVoice) "V" else "G", zr.centerX(), zr.centerY() + 4.5f * u, 12f * u, Col.bg, Paint.Align.CENTER, true)
             val lines = if (th > 90 * u) 2 else 1
-            for ((k, line) in w.wrap(d.help, 11.5f * u, tw - 20 * u, lines).withIndex())
+            val helpText = if (d.cat == "Airwindows") d.help.substringAfter(" · ") else d.help
+            for ((k, line) in w.wrap(helpText, 11.5f * u, tw - 20 * u, lines).withIndex())
                 w.textPx(line, r.left + 10 * u, r.top + (46 + k * 15) * u, 11.5f * u, Col.sub)
             w.textPx("in ${d.ins.size} · out ${d.outs.size}", r.left + 10 * u, r.bottom - 9 * u, 11f * u, Col.dim)
             val t = w.ctl(r)

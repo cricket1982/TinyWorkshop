@@ -34,6 +34,9 @@ class MDef(
 object Defs {
     val all: List<MDef> by lazy { Native.moduleDefs().mapIndexed { i, s -> parse(i, s) } }
     fun byKey(k: String): MDef? = all.firstOrNull { it.key == k }
+    /** Airwindows modules carry their own category at the start of the help text */
+    fun awCategory(d: MDef) = d.help.substringBefore(" · ")
+    val awCategories: List<String> by lazy { all.filter { it.cat == "Airwindows" }.map { awCategory(it) }.distinct() }
     operator fun get(i: Int) = all[i]
 
     /** category -> colour */
@@ -42,6 +45,7 @@ object Defs {
         "Mod" -> Col.violet
         "Process" -> Col.clay
         "FX" -> Col.sky
+        "Airwindows" -> Col.teal
         "Drums" -> Col.rose
         else -> Col.moss
     }
@@ -209,6 +213,7 @@ class Patch(var name: String) {
             val ns = o.optJSONArray("nodes") ?: JSONArray()
             for (i in 0 until ns.length()) {
                 val j = ns.getJSONObject(i)
+                Migrate.node(j)
                 val d = Defs.byKey(j.optString("key")) ?: continue
                 val id = j.getInt("id")
                 val n = PNode(id, d.index, j.optBoolean("voice", d.defaultVoice), j.optDouble("x", 0.0).toFloat(), j.optDouble("y", 0.0).toFloat(),
@@ -224,6 +229,7 @@ class Patch(var name: String) {
             val cs = o.optJSONArray("cables") ?: JSONArray()
             for (i in 0 until cs.length()) {
                 val j = cs.getJSONObject(i)
+                Migrate.cable(j, ns)
                 val s = p.node(j.optInt("src")) ?: continue
                 val d = p.node(j.optInt("dst")) ?: continue
                 val so = s.def.outs.indexOf(j.optString("out"))
@@ -314,6 +320,43 @@ class TapeSettings {
                 }
             }
             inputOn = o.optBoolean("inputOn", false)
+        }
+    }
+}
+
+
+/**
+ * The built-in Tape Delay and Reverb were replaced by Airwindows TapeDelay2 and Galactic.
+ * Saved patches that used them are converted when they load (closest settings, same cables).
+ */
+object Migrate {
+    private val keys = mapOf("delay" to "aw.TapeDelay2", "reverb" to "aw.Galactic")
+    private val names = mapOf(
+        "delay" to mapOf("Time" to "Time", "Feedback" to "Regen", "Tone" to "Freq", "Wow" to "Flutter", "Mix" to "Dry/Wet",
+            "Time CV" to "Time CV", "Feedback CV" to "Regen CV"),
+        "reverb" to mapOf("Size" to "Bigness", "Mix" to "Dry/Wet"))
+    private val ports = mapOf("delay" to mapOf("Fb" to "Regen"), "reverb" to emptyMap<String, String>())
+
+    fun node(j: JSONObject) {
+        val old = j.optString("key")
+        val nk = keys[old] ?: return
+        j.put("key", nk)
+        val vals = j.optJSONObject("values") ?: return
+        val out = JSONObject()
+        for ((a, b) in names[old]!!) if (vals.has(a)) out.put(b, vals.get(a))
+        if (old == "reverb" && vals.has("Damp")) out.put("Brightness", 1.0 - vals.getDouble("Damp"))
+        j.put("values", out)
+        j.put("migratedFrom", old)
+    }
+
+    fun cable(c: JSONObject, nodes: JSONArray) {
+        val dst = c.optInt("dst")
+        for (i in 0 until nodes.length()) {
+            val n = nodes.getJSONObject(i)
+            if (n.optInt("id") != dst) continue
+            val old = n.optString("migratedFrom")
+            if (old.isEmpty()) return
+            ports[old]?.get(c.optString("in"))?.let { c.put("in", it) }
         }
     }
 }
