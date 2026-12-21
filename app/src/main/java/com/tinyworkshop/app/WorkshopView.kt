@@ -275,7 +275,12 @@ class WorkshopView(val app: MainActivity) : View(app) {
         box(RectF(0f, 0f, width.toFloat(), 56 * u), Col.bg, 0f)
         val tabs = listOf("PLAY", "PATCH", "TAPE")
         for (i in tabs.indices) button(rect(10f + i * 104f, 8f, 98f, 42f), tabs[i], page == i, size = 16f) { page = i }
-        button(rect(326f, 8f, 270f, 42f), app.patch.name, size = 15f) { app.patchMenu() }
+        // which app this is, in its own colour (TinyStudio is blue)
+        val badge = rect(326f, 8f, 72f, 42f)
+        box(badge, Col.amber, 7f)
+        text("WORKSHOP", badge.centerX(), badge.centerY() - 1 * u, 11f, Col.bg, Paint.Align.CENTER, true)
+        text("tape", badge.centerX(), badge.centerY() + 12 * u, 10f, Col.panel3, Paint.Align.CENTER)
+        button(rect(404f, 8f, 196f, 42f), app.patch.name, size = 15f) { app.patchMenu() }
         val s = app.status
         val cpu = (s[St.CPU] * 100).roundToInt()
         text("CPU $cpu%", 612 * u, 26 * u, 13f, if (cpu > 70) Col.clay else Col.sub)

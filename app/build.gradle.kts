@@ -11,7 +11,7 @@ android {
         applicationId = "com.tinyworkshop.app"
         minSdk = 26          // AAudio
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         // a release tag like "v0.3" becomes the version name on GitHub builds
         versionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.ifEmpty { null } ?: "0.1"
         ndk { abiFilters += listOf("arm64-v8a") }
