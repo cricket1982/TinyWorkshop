@@ -15,6 +15,7 @@
 #include <cstring>
 #include <stdio.h>
 #include <cmath>
+#include "../../awfx/awfx_fast.h"
 
 typedef int32_t audioMasterCallback;
 typedef int32_t VstInt32;

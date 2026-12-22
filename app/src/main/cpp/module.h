@@ -47,6 +47,8 @@ struct Ctx {
 struct Module {
     const ModuleDef *D = nullptr;
     const float *pv = nullptr;          // parameter values (shared by all voices of a node)
+    const float *nv = nullptr;          // the same, clamped to 0..1
+    const float *mv = nullptr;          // the same, mapped to real units (Hz, seconds ...)
     float in[MAX_IN] = {0};
     float out[MAX_OUT] = {0};
     uint32_t cmask = 0;                 // which inputs have a cable
@@ -60,14 +62,18 @@ struct Module {
 
     bool has(int k) const { return (cmask >> k) & 1u; }
     // normalized parameter including modulation from its CV input
-    float n(int i) const {
-        float v = pv[i];
-        int k = D->modIn[i];
-        if (k >= 0) v += in[k] * (pv[D->modAtt[i]] * 2.f - 1.f);
-        return clamp01(v);
-    }
-    float p(int i) const { return mapValue(D->params[i], n(i)); }
+    bool modulated(int i) const { int k = D->modIn[i]; return k >= 0 && has(k); }
+    float n(int i) const { return modulated(i) ? modN(i) : nv[i]; }
+    // the engine maps a knob only when it moves; only a patched CV input needs it every sample
+    float p(int i) const { return modulated(i) ? mapValue(D->params[i], modN(i)) : mv[i]; }
+    float modN(int i) const { return clamp01(pv[i] + in[D->modIn[i]] * (pv[D->modAtt[i]] * 2.f - 1.f)); }
     int c(int i) const { return (int)pv[i]; }
+};
+
+// remembers the last result of a costly function while its argument stays the same
+struct Memo {
+    float x = -1e30f, y = 0;
+    template <class F> float operator()(float a, F f) { if (a != x) { x = a; y = f(a); } return y; }
 };
 
 // rising-edge detector for gates and triggers

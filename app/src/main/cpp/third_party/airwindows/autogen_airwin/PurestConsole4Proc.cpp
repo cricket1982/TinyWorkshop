@@ -37,8 +37,8 @@ void PurestConsole4::processReplacing(float **inputs, float **outputs, VstInt32 
 		if (pluginMode > 0.5) {
             double dryL = inputSampleL;
 			inputSampleL = fmax(fmin(inputSampleL,1.1),-1.1); //buss
-			long double X = inputSampleL; X *= X; //long double for even
-			long double temp = inputSampleL * X; //the initial multiplies
+			double X = inputSampleL; X *= X; //long double for even
+			double temp = inputSampleL * X; //the initial multiplies
 			inputSampleL += temp*0.16666666666666666666666666666666666; temp *= X;
 			inputSampleL += temp*0.075; temp *= X;
 			inputSampleL += temp*0.04464285714285714285714285714285714; temp *= X;
@@ -107,8 +107,8 @@ void PurestConsole4::processReplacing(float **inputs, float **outputs, VstInt32 
         if (pluginMode <= 0.5) {
             double dryL = inputSampleL;
 			inputSampleL = fmax(fmin(inputSampleL,M_PI_2),-M_PI_2); //channel
-			long double X = inputSampleL; X *= X; //long double for even
-			long double temp = inputSampleL * X; //the initial multiplies
+			double X = inputSampleL; X *= X; //long double for even
+			double temp = inputSampleL * X; //the initial multiplies
 			inputSampleL -= temp*0.16666666666666666666666666666666666; temp *= X;
 			inputSampleL += temp*0.00833333333333333333333333333333333; temp *= X;
 			inputSampleL -= temp*0.00019841269841269841269841269841269; temp *= X;
@@ -156,14 +156,14 @@ void PurestConsole4::processReplacing(float **inputs, float **outputs, VstInt32 
         } //engage pluginMode, channel version
 		
 		//begin 32 bit stereo floating point dither
-		int expon; frexpf((float)inputSampleL, &expon);
+		int expon; awExpon((float)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff))  * 3.553e-44l *  pow(2,expon+62));
-		frexpf((float)inputSampleR, &expon);
+		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff))  * 3.553e-44 *  awPow2(expon+62));
+		awExpon((float)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
 		if (fpdL-fpdR < 1073741824 || fpdR-fpdL < 1073741824) {
 			fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;}
-		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff))  * 3.553e-44l *  pow(2,expon+62));
+		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff))  * 3.553e-44 *  awPow2(expon+62));
 		
 		*out1 = inputSampleL;
 		*out2 = inputSampleR;
@@ -203,8 +203,8 @@ void PurestConsole4::processDoubleReplacing(double **inputs, double **outputs, V
 		if (pluginMode > 0.5) {
             double dryL = inputSampleL;
 			inputSampleL = fmax(fmin(inputSampleL,1.1),-1.1); //buss
-			long double X = inputSampleL; X *= X; //long double for even
-			long double temp = inputSampleL * X; //the initial multiplies
+			double X = inputSampleL; X *= X; //long double for even
+			double temp = inputSampleL * X; //the initial multiplies
 			inputSampleL += temp*0.16666666666666666666666666666666666; temp *= X;
 			inputSampleL += temp*0.075; temp *= X;
 			inputSampleL += temp*0.04464285714285714285714285714285714; temp *= X;
@@ -273,8 +273,8 @@ void PurestConsole4::processDoubleReplacing(double **inputs, double **outputs, V
         if (pluginMode <= 0.5) {
             double dryL = inputSampleL;
 			inputSampleL = fmax(fmin(inputSampleL,M_PI_2),-M_PI_2); //channel
-			long double X = inputSampleL; X *= X; //long double for even
-			long double temp = inputSampleL * X; //the initial multiplies
+			double X = inputSampleL; X *= X; //long double for even
+			double temp = inputSampleL * X; //the initial multiplies
 			inputSampleL -= temp*0.16666666666666666666666666666666666; temp *= X;
 			inputSampleL += temp*0.00833333333333333333333333333333333; temp *= X;
 			inputSampleL -= temp*0.00019841269841269841269841269841269; temp *= X;
@@ -324,12 +324,12 @@ void PurestConsole4::processDoubleReplacing(double **inputs, double **outputs, V
 		//begin 64 bit stereo floating point dither
 		//int expon; frexp((double)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		//inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 3.553e-44l * pow(2,expon+62));
+		//inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 3.553e-44 * awPow2(expon+62));
 		//frexp((double)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
 		if (fpdL-fpdR < 1073741824 || fpdR-fpdL < 1073741824) {
 			fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;}
-		//inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 3.553e-44l  * pow(2,expon+62));
+		//inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 3.553e-44  * awPow2(expon+62));
 		//end 64 bit stereo floating point dither
 		
 		*out1 = inputSampleL;

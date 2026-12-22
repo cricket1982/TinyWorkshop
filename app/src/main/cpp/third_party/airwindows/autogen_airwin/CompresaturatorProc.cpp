@@ -172,12 +172,12 @@ void Compresaturator::processReplacing(float **inputs, float **outputs, VstInt32
 		}
 		
 		//begin 32 bit stereo floating point dither
-		int expon; frexpf((float)inputSampleL, &expon);
+		int expon; awExpon((float)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		inputSampleL += static_cast<int32_t>(fpdL) * 5.960464655174751e-36L * pow(2,expon+62);
-		frexpf((float)inputSampleR, &expon);
+		inputSampleL += static_cast<int32_t>(fpdL) * 5.960464655174751e-36 * awPow2(expon+62);
+		awExpon((float)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		inputSampleR += static_cast<int32_t>(fpdR) * 5.960464655174751e-36L * pow(2,expon+62);
+		inputSampleR += static_cast<int32_t>(fpdR) * 5.960464655174751e-36 * awPow2(expon+62);
 		//end 32 bit stereo floating point dither
 		
 		*out1 = inputSampleL;
@@ -355,10 +355,10 @@ void Compresaturator::processDoubleReplacing(double **inputs, double **outputs, 
 		//begin 64 bit stereo floating point dither
 		//int expon; frexp((double)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		//inputSampleL += static_cast<int32_t>(fpd) * 1.110223024625156e-44L * pow(2,expon+62);
+		//inputSampleL += static_cast<int32_t>(fpd) * 1.110223024625156e-44 * awPow2(expon+62);
 		//frexp((double)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		//inputSampleR += static_cast<int32_t>(fpd) * 1.110223024625156e-44L * pow(2,expon+62);
+		//inputSampleR += static_cast<int32_t>(fpd) * 1.110223024625156e-44 * awPow2(expon+62);
 		//end 64 bit stereo floating point dither
 		
 		*out1 = inputSampleL;

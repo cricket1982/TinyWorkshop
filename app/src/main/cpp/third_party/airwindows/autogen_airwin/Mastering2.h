@@ -140,8 +140,8 @@ private:
 	double kalM[kal_total];
 	double kalS[kal_total];
 	
-	long double lastSinewL;
-	long double lastSinewR;
+	double lastSinewL;
+	double lastSinewR;
 	//this is overkill, used to run both Zoom and Sinew stages as they are after
 	//the summing in StoneFire, which sums three doubles to a long double.
 	

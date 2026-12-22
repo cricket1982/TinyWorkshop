@@ -114,4 +114,6 @@ g++ -std=c++17 -O2 -DTEST -w -I app/src/main/cpp -I $MI test/render.cpp app/src/
 ## Airwindows
 `app/src/main/cpp/third_party/airwindows` holds 280 effects by Chris Johnson (airwindows.com, MIT license),
 taken from Paul Walker's airwin2rack (MIT). `tools/gen_airwindows.py` regenerates that folder.
+The script also swaps the effects' `long double` maths for `double`: on 64-bit ARM `long double` runs in software and cost more
+than most of the effects. Effects sleep after 20 s of silence and wake as soon as sound arrives or a knob moves.
 Saved patches that used the old built-in Tape Delay or Reverb load with TapeDelay2 or Galactic in their place.

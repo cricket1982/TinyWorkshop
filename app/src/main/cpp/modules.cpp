@@ -245,6 +245,7 @@ struct MChaos : Module {
 
 struct MHold : Module {
     float held = 0, sm = 0;
+    Memo slewC;
     uint32_t seen = 0;
     Edge trig;
     Rng rng{nextSeed()};
@@ -257,7 +258,7 @@ struct MHold : Module {
             t = e > 0 || (this->c(1) == 1 && trig.hi);
         } else if (c.vs && c.vs->notes != seen) { seen = c.vs->notes; t = true; }
         if (t) held = src;
-        sm += (held - sm) * smoothCoef(p(0), sr);
+        sm += (held - sm) * slewC(p(0), [&](float s) { return smoothCoef(s, sr); });
         out[0] = held;
         out[1] = sm;
         out[2] = noise;
@@ -398,12 +399,14 @@ struct MVcf : Module {
 struct MLpg : Module {
     SVF f;
     float vac = 0, cf = -1;
+    Memo upC, downC;
     void reset() override { Module::reset(); f.reset(); vac = 0; }
     void process(const Ctx &c) override {
         float cv = has(1) ? in[1] : (c.vs ? c.vs->gateOut() * (0.4f + 0.6f * c.vs->vel) : 0.f);
         float t = clamp01(cv + p(3));
         float dec = 0.03f + pv[0] * pv[0] * 2.5f;
-        vac += (t - vac) * (t > vac ? smoothCoef(0.003f, sr) : smoothCoef(dec, sr));
+        auto coef = [&](float s) { return smoothCoef(s, sr); };
+        vac += (t - vac) * (t > vac ? upC(0.003f, coef) : downC(dec, coef));
         int mode = c_mode();
         float x = in[0];
         if (mode != 2) {
@@ -461,6 +464,7 @@ struct MRing : Module {
 
 struct MDrive : Module {
     float hold = 0, lp = 0;
+    Memo toneC;
     int cnt = 0;
     void process(const Ctx &) override {
         float d = n(0);
@@ -470,7 +474,7 @@ struct MDrive : Module {
         x = hold;
         float bits = mapValue(D->params[1], pv[1]);
         if (bits < 15.5f) { float q = fexp2(bits - 1.f); x = std::floor(x * q + 0.5f) / q; }
-        lp += (x - lp) * (1.f - std::exp(-kTwoPi * p(3) * isr));
+        lp += (x - lp) * toneC(p(3), [&](float f) { return 1.f - std::exp(-kTwoPi * f * isr); });
         out[0] = lp;
     }
 };
@@ -504,23 +508,27 @@ struct MXFade : Module {
 
 struct MPan : Module {
     float sm = 0.5f;
+    Memo gL, gR;
     void process(const Ctx &c) override {
         float pan = n(0) * 2.f - 1.f;
         if (c.vs) pan += c.vs->spread * pv[1];
         pan = clampf(pan, -1.f, 1.f) * 0.5f + 0.5f;
         sm += (pan - sm) * 0.002f;
-        out[0] = in[0] * std::cos(sm * kPi * 0.5f);
-        out[1] = in[0] * std::sin(sm * kPi * 0.5f);
+        out[0] = in[0] * gL(sm, [](float s) { return std::cos(s * kPi * 0.5f); });
+        out[1] = in[0] * gR(sm, [](float s) { return std::sin(s * kPi * 0.5f); });
     }
 };
 
 // An Airwindows effect as a module. Effects work in blocks, so this one runs 16 samples behind its input.
+// After SLEEP seconds of silence in and out it stops working until sound arrives or a knob moves. That is far longer
+// than any effect's longest delay, so nothing is left inside; effects that make their own sound never go quiet.
 struct MAir : Module {
     int fx = 0;
     std::unique_ptr<AirwinConsolidatedBase> e;
     static constexpr int B = 16;
     float qL[B] = {0}, qR[B] = {0}, pL[B] = {0}, pR[B] = {0}, last[awfx::MAX_PARAMS];
-    int qi = 0;
+    int qi = 0, quiet = 0;
+    static constexpr float SLEEP = 20.f, SILENT = 1e-6f;   // -120 dB
     explicit MAir(int f) : fx(f) {}
     void init(float s) override {
         Module::init(s);
@@ -535,13 +543,19 @@ struct MAir : Module {
         qi = 0;
         if (!e) { std::memcpy(pL, qL, sizeof qL); std::memcpy(pR, qR, sizeof qR); return; }
         int np = awfx::numParams(fx);
-        for (int i = 0; i < np; i++) { float v = n(i); if (v != last[i]) { last[i] = v; e->setParameter(i, v); } }
+        for (int i = 0; i < np; i++) { float v = n(i); if (v != last[i]) { last[i] = v; e->setParameter(i, v); quiet = 0; } }
+        float pkIn = 0, pkOut = 0;
+        for (int i = 0; i < B; i++) pkIn = std::max(pkIn, std::max(std::fabs(qL[i]), std::fabs(qR[i])));
+        if (pkIn > SILENT) quiet = 0;
+        if (quiet > (int)(SLEEP * sr)) { std::memset(pL, 0, sizeof pL); std::memset(pR, 0, sizeof pR); return; }
         float *ins[2] = {qL, qR}, *outs[2] = {pL, pR};
         e->processReplacing(ins, outs, B);
         for (int i = 0; i < B; i++) {
             if (!std::isfinite(pL[i]) || !std::isfinite(pR[i])) { pL[i] = pR[i] = 0.f; }
             pL[i] = clampf(pL[i], -8.f, 8.f); pR[i] = clampf(pR[i], -8.f, 8.f);
+            pkOut = std::max(pkOut, std::max(std::fabs(pL[i]), std::fabs(pR[i])));
         }
+        if (pkOut > SILENT) quiet = 0; else quiet += B;
     }
 };
 
@@ -582,6 +596,8 @@ struct MDrum : Module {
     float mph[6] = {0, 0, 0, 0, 0, 0};
     float t = 1e9f;                 // seconds since the hit
     SVF bp, hp;
+    Memo decA, decB;                // the (at most two) decay times in use
+    bool decNext = false;
     float hpS = 0, lpS = 0, cfB = -1, cfH = -1;
     void reset() override { Module::reset(); amp = 0; t = 1e9f; }
     void process(const Ctx &c) override {
@@ -598,7 +614,7 @@ struct MDrum : Module {
         float tune = fexp2(p(1) / 12.f);
         float dec = n(2), tone = n(3), snap = n(4);
         float o = 0;
-        auto decay = [&](float sec) { return std::exp(-isr / std::max(0.001f, sec)); };
+        auto decay = [&](float sec) { return (sec == decA.x ? decA : sec == decB.x ? decB : (decNext = !decNext) ? decA : decB)(sec, [&](float s) { return std::exp(-isr / std::max(0.001f, s)); }); };
         switch (type) {
         case 0: {   // kick
             penv *= decay(0.012f + snap * 0.05f);

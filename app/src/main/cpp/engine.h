@@ -17,14 +17,17 @@ struct Node {
     std::unique_ptr<Module> inst[MAX_VOICES];
     std::atomic<float> target[MAX_PARAM];
     float pv[MAX_PARAM] = {0};
+    float nv[MAX_PARAM] = {0}, mv[MAX_PARAM] = {0};   // pv clamped / mapped to real units (see Module::n and p)
+    void setValue(int p, float v) { pv[p] = v; nv[p] = clamp01(v); mv[p] = mapValue(def->params[p], nv[p]); }
     int nParams = 0;
     std::atomic<SampleData *> sample{nullptr};
     ~Node() { delete sample.load(); }
 };
 
 enum ConnMode { C_NONE = 0, C_SAME, C_G2V, C_V2G };
-struct Conn { Node *src = nullptr; int out = 0; int mode = C_NONE; };
-struct Step { Node *node = nullptr; uint32_t mask = 0; int nIn = 0; Conn in[MAX_IN]; };
+// a cable into input `in`; from[v] is where voice v's value is (from[0] for a global source)
+struct Conn { int in = 0, mode = C_NONE; const float *from[MAX_VOICES] = {nullptr}; };
+struct Step { Node *node = nullptr; uint32_t mask = 0; int nConn = 0; Conn conn[MAX_IN]; };
 struct Plan {
     int gen = 0;
     std::vector<Step> steps;

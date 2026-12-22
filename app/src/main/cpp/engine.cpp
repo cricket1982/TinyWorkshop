@@ -47,12 +47,12 @@ Node *Engine::makeNode(int id, int type, bool voice) {
     for (int p = 0; p < MAX_PARAM; p++) {
         float d = p < n->nParams ? n->def->params[p].def : 0.f;
         n->target[p].store(d);
-        n->pv[p] = d;
+        if (p < n->nParams) n->setValue(p, d);
     }
     for (int i = 0; i < n->nInst; i++) {
         Module *m = n->def->make();
         m->D = n->def;
-        m->pv = n->pv;
+        m->pv = n->pv; m->nv = n->nv; m->mv = n->mv;
         m->sampleRef = &n->sample;
         m->init(sr);
         n->inst[i].reset(m);
@@ -75,7 +75,7 @@ void Engine::setGraph(int n, const int *ids, const int *types, const int *zones,
         Node *nn = makeNode(ids[i], type, voice);
         if (it != nodes.end()) {
             // keep the knob settings when a module moves between zones
-            for (int p = 0; p < nn->nParams; p++) { float v = it->second->target[p].load(); nn->target[p].store(v); nn->pv[p] = v; }
+            for (int p = 0; p < nn->nParams; p++) { float v = it->second->target[p].load(); nn->target[p].store(v); nn->setValue(p, v); }
             nn->sample.store(it->second->sample.exchange(nullptr));
             graveyard.emplace_back(genCounter + 1, std::move(it->second));
             it->second.reset(nn);
@@ -118,24 +118,39 @@ void Engine::setGraph(int n, const int *ids, const int *types, const int *zones,
         for (int d : outEdges[id]) if (--indeg[d] == 0 && !placed.count(d)) ready.push_back(d);
     }
 
+    // Airwindows effects that nothing audible listens to get no input: their tail dies away and then they sleep (see MAir).
+    // Every other module keeps running, so a sequencer or LFO stays in time while it is unplugged.
+    std::set<int> live;
+    std::vector<int> walk;
+    for (auto &kv : nodes) if (kv.second->def->key == "output" || kv.second->def->key == "drumseq" || kv.second->def->key == "seq") { live.insert(kv.first); walk.push_back(kv.first); }
+    while (!walk.empty()) {
+        int id = walk.back();
+        walk.pop_back();
+        for (auto &c : cabs) if (c.d == id && live.insert(c.s).second) walk.push_back(c.s);
+    }
+
     auto plan = std::make_unique<Plan>();
     plan->gen = ++genCounter;
     std::map<int, int> stepOf;
     for (int id : order) {
         Step s;
         s.node = nodes[id].get();
-        s.nIn = (int)s.node->def->ins.size();
         stepOf[id] = (int)plan->steps.size();
         plan->steps.push_back(s);
         plan->nodes.push_back(s.node);
         if (s.node->def->key == "output") plan->output = s.node;
     }
     for (auto &c : cabs) {
+        if (!live.count(c.d) && nodes[c.d]->def->cat == "Airwindows") continue;
         Step &s = plan->steps[stepOf[c.d]];
         Node *src = nodes[c.s].get();
-        Conn &cn = s.in[c.di];
-        cn.src = src;
-        cn.out = c.so;
+        // one cable per input; if two arrive, the last one wins
+        int k = 0;
+        while (k < s.nConn && s.conn[k].in != c.di) k++;
+        if (k == s.nConn) s.nConn++;
+        Conn &cn = s.conn[k];
+        cn.in = c.di;
+        for (int v = 0; v < MAX_VOICES; v++) cn.from[v] = &src->inst[src->voice ? v : 0]->out[c.so];
         if (s.node->voice) cn.mode = src->voice ? C_SAME : C_G2V;
         else cn.mode = src->voice ? C_V2G : C_SAME;
         s.mask |= 1u << c.di;
@@ -365,8 +380,14 @@ void Engine::process(float *out, const float *inBuf, int frames) {
     auto t0 = std::chrono::steady_clock::now();
     Plan *np = pending.exchange(nullptr, std::memory_order_acq_rel);
     if (np) {
-        // nodes that are new to the plan start from a clean state for active voices
         cur = np;
+        // cables may have moved: unplugged inputs read 0 from here on (the sample loop only writes plugged ones)
+        for (Step &s : np->steps)
+            for (int i = 0; i < s.node->nInst; i++) {
+                Module *m = s.node->inst[i].get();
+                std::memset(m->in, 0, sizeof m->in);
+                m->cmask = s.mask;
+            }
         liveGen.store(np->gen, std::memory_order_release);
     }
     Plan &P = *cur;
@@ -405,8 +426,10 @@ void Engine::process(float *out, const float *inBuf, int frames) {
         }
         // knob values
         for (Node *nd : P.nodes)
-            for (int p = 0; p < nd->nParams; p++) nd->pv[p] = nd->target[p].load(std::memory_order_relaxed);
-        for (auto &s : P.steps) for (int i = 0; i < s.node->nInst; i++) s.node->inst[i]->cmask = s.mask;
+            for (int p = 0; p < nd->nParams; p++) {
+                float v = nd->target[p].load(std::memory_order_relaxed);
+                if (v != nd->pv[p]) nd->setValue(p, v);
+            }
 
         nAct = 0;
         for (int v = 0; v < mv; v++) if (voices[v].active) activeList[nAct++] = v;
@@ -447,26 +470,18 @@ void Engine::process(float *out, const float *inBuf, int frames) {
                     for (int a = 0; a < nAct; a++) {
                         int vi = activeList[a];
                         Module *m = nd->inst[vi].get();
-                        for (int i = 0; i < s.nIn; i++) {
-                            const Conn &c = s.in[i];
-                            switch (c.mode) {
-                            case C_SAME: m->in[i] = c.src->inst[vi]->out[c.out]; break;
-                            case C_G2V: m->in[i] = c.src->inst[0]->out[c.out]; break;
-                            default: m->in[i] = 0.f; break;
-                            }
-                        }
+                        for (int i = 0; i < s.nConn; i++) m->in[s.conn[i].in] = *s.conn[i].from[vi];
                         m->process(vctx[vi]);
                     }
                 } else {
                     Module *m = nd->inst[0].get();
-                    for (int i = 0; i < s.nIn; i++) {
-                        const Conn &c = s.in[i];
-                        if (c.mode == C_SAME) m->in[i] = c.src->inst[0]->out[c.out];
-                        else if (c.mode == C_V2G) {
+                    for (int i = 0; i < s.nConn; i++) {
+                        const Conn &c = s.conn[i];
+                        if (c.mode == C_V2G) {
                             float sum = 0;
-                            for (int a = 0; a < nAct; a++) sum += c.src->inst[activeList[a]]->out[c.out];
-                            m->in[i] = sum;
-                        } else m->in[i] = 0.f;
+                            for (int a = 0; a < nAct; a++) sum += *c.from[activeList[a]];
+                            m->in[c.in] = sum;
+                        } else m->in[c.in] = *c.from[0];
                     }
                     m->process(gctx);
                 }

@@ -26,22 +26,22 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 	double depthSinew = 1.0-pow(1.0-B,2.0);
 	
 	double trebleZoom = C-0.5;
-	long double trebleGain = (trebleZoom*fabs(trebleZoom))+1.0;
+	double trebleGain = (trebleZoom*fabs(trebleZoom))+1.0;
 	if (trebleGain > 1.0) trebleGain = pow(trebleGain,3.0+sqrt(overallscale));
 	//this boost is necessary to adapt to higher sample rates
 	
 	double midZoom = D-0.5;
-	long double midGain = (midZoom*fabs(midZoom))+1.0;
+	double midGain = (midZoom*fabs(midZoom))+1.0;
 	double kalMid = 0.35-(D*0.25); //crossover frequency between mid/bass
 	double kalSub = 0.45+(D*0.25); //crossover frequency between bass/sub
 	
 	double bassZoom = (E*0.5)-0.25;
-	long double bassGain = (-bassZoom*fabs(bassZoom))+1.0; //control inverted
-	long double subGain = ((E*0.25)-0.125)+1.0;
+	double bassGain = (-bassZoom*fabs(bassZoom))+1.0; //control inverted
+	double subGain = ((E*0.25)-0.125)+1.0;
 	if (subGain < 1.0) subGain = 1.0; //very small sub shift, only pos.
 	
-	long double driveIn = (F-0.5)+1.0;
-	long double driveOut = (-(F-0.5)*fabs(F-0.5))+1.0;
+	double driveIn = (F-0.5)+1.0;
+	double driveOut = (-(F-0.5)*fabs(F-0.5))+1.0;
 	
 	int spacing = floor(overallscale); //should give us working basic scaling, usually 2 or 4
 	if (spacing < 1) spacing = 1; if (spacing > 16) spacing = 16;
@@ -51,17 +51,17 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 	
     while (--sampleFrames >= 0)
     {
-		long double inputSampleL = *in1;
-		long double inputSampleR = *in2;
+		double inputSampleL = *in1;
+		double inputSampleR = *in2;
 		if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;
 		if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;
 		inputSampleL *= driveIn;
 		inputSampleR *= driveIn;
 		
-		long double mid = inputSampleL + inputSampleR;
-		long double side = inputSampleL - inputSampleR;
+		double mid = inputSampleL + inputSampleR;
+		double side = inputSampleL - inputSampleR;
 		//assign mid and side.Between these sections, you can do mid/side processing
-		long double temp = side;
+		double temp = side;
 		
 		if (fpFlip) {
 			iirA = (iirA * (1.0 - iirSide)) + (temp * iirSide); temp = iirA;
@@ -77,8 +77,8 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		inputSampleR = (mid-side)/2.0;
 		//unassign mid and side
 		
-		long double drySampleL = inputSampleL;
-		long double drySampleR = inputSampleR;
+		double drySampleL = inputSampleL;
+		double drySampleR = inputSampleR;
 		
 		//begin Air3L
 		air[pvSL4] = air[pvAL4] - air[pvAL3]; air[pvSL3] = air[pvAL3] - air[pvAL2];
@@ -91,9 +91,9 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		if (air[gainAL] > 0.3*sqrt(overallscale)) air[gainAL] = 0.3*sqrt(overallscale);
 		air[pvAL4] = air[pvAL3]; air[pvAL3] = air[pvAL2];
 		air[pvAL2] = air[pvAL1]; air[pvAL1] = (air[gainAL] * air[outAL]) + drySampleL;
-		long double midL = drySampleL - ((air[outAL]*0.5)+(drySampleL*(0.457-(0.017*overallscale))));
+		double midL = drySampleL - ((air[outAL]*0.5)+(drySampleL*(0.457-(0.017*overallscale))));
 		temp = (midL + air[gndavgL])*0.5; air[gndavgL] = midL; midL = temp;
-		long double trebleL = drySampleL-midL;
+		double trebleL = drySampleL-midL;
 		//end Air3L
 		
 		//begin Air3R
@@ -107,9 +107,9 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		if (air[gainAR] > 0.3*sqrt(overallscale)) air[gainAR] = 0.3*sqrt(overallscale);
 		air[pvAR4] = air[pvAR3]; air[pvAR3] = air[pvAR2];
 		air[pvAR2] = air[pvAR1]; air[pvAR1] = (air[gainAR] * air[outAR]) + drySampleR;
-		long double midR = drySampleR - ((air[outAR]*0.5)+(drySampleR*(0.457-(0.017*overallscale))));
+		double midR = drySampleR - ((air[outAR]*0.5)+(drySampleR*(0.457-(0.017*overallscale))));
 		temp = (midR + air[gndavgR])*0.5; air[gndavgR] = midR; midR = temp;
-		long double trebleR = drySampleR-midR;
+		double trebleR = drySampleR-midR;
 		//end Air3R
 		
 		//begin KalmanML
@@ -135,7 +135,7 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		kalM[prevSampL3] = kalM[prevSampL2]; kalM[prevSampL2] = kalM[prevSampL1];
 		kalM[prevSampL1] = (kalM[kalGainL] * kalM[kalOutL]) + ((1.0-kalM[kalGainL])*temp);
 		//feed the chain of previous samples
-		long double bassL = (kalM[kalOutL]+kalM[kalAvgL])*0.5;
+		double bassL = (kalM[kalOutL]+kalM[kalAvgL])*0.5;
 		kalM[kalAvgL] = kalM[kalOutL];
 		midL -= bassL;
 		//end KalmanML
@@ -163,7 +163,7 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		kalM[prevSampR3] = kalM[prevSampR2]; kalM[prevSampR2] = kalM[prevSampR1];
 		kalM[prevSampR1] = (kalM[kalGainR] * kalM[kalOutR]) + ((1.0-kalM[kalGainR])*temp);
 		//feed the chain of previous samples
-		long double bassR = (kalM[kalOutR]+kalM[kalAvgR])*0.5;
+		double bassR = (kalM[kalOutR]+kalM[kalAvgR])*0.5;
 		kalM[kalAvgR] = kalM[kalOutR];
 		midR -= bassR;
 		//end KalmanMR
@@ -190,7 +190,7 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		kalS[prevSampL3] = kalS[prevSampL2]; kalS[prevSampL2] = kalS[prevSampL1];
 		kalS[prevSampL1] = (kalS[kalGainL] * kalS[kalOutL]) + ((1.0-kalS[kalGainL])*temp);
 		//feed the chain of previous samples
-		long double subL = (kalS[kalOutL]+kalS[kalAvgL])*0.5;
+		double subL = (kalS[kalOutL]+kalS[kalAvgL])*0.5;
 		kalS[kalAvgL] = kalS[kalOutL];
 		bassL -= subL;
 		//end KalmanSL
@@ -217,7 +217,7 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		kalS[prevSampR3] = kalS[prevSampR2]; kalS[prevSampR2] = kalS[prevSampR1];
 		kalS[prevSampR1] = (kalS[kalGainR] * kalS[kalOutR]) + ((1.0-kalS[kalGainR])*temp);
 		//feed the chain of previous samples
-		long double subR = (kalS[kalOutR]+kalS[kalAvgR])*0.5;
+		double subR = (kalS[kalOutR]+kalS[kalAvgR])*0.5;
 		kalS[kalAvgR] = kalS[kalOutR];
 		bassR -= subR;
 		//end KalmanSR
@@ -337,7 +337,7 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 		//end ClipOnly2 stereo as a little, compressed chunk that can be dropped into code
 		
 		temp = inputSampleL;
-		long double sinew = threshSinew * cos(lastSinewL*lastSinewL);
+		double sinew = threshSinew * cos(lastSinewL*lastSinewL);
 		if (inputSampleL - lastSinewL > sinew) temp = lastSinewL + sinew;
 		if (-(inputSampleL - lastSinewL) > sinew) temp = lastSinewL - sinew;
 		lastSinewL = temp;
@@ -722,12 +722,12 @@ void Mastering2::processReplacing(float **inputs, float **outputs, VstInt32 samp
 				break; //NJAD (Monitoring. Brightest)
 			case 6:
 				//begin 32 bit stereo floating point dither
-				frexpf((float)inputSampleL, &expon);
+				awExpon((float)inputSampleL, &expon);
 				fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-				inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
-				frexpf((float)inputSampleR, &expon);
+				inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
+				awExpon((float)inputSampleR, &expon);
 				fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-				inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
+				inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
 				//end 32 bit stereo floating point dither
 				break; //Bypass for saving floating point files directly
 		}
@@ -759,22 +759,22 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 	double depthSinew = 1.0-pow(1.0-B,2.0);
 	
 	double trebleZoom = C-0.5;
-	long double trebleGain = (trebleZoom*fabs(trebleZoom))+1.0;
+	double trebleGain = (trebleZoom*fabs(trebleZoom))+1.0;
 	if (trebleGain > 1.0) trebleGain = pow(trebleGain,3.0+sqrt(overallscale));
 	//this boost is necessary to adapt to higher sample rates
 	
 	double midZoom = D-0.5;
-	long double midGain = (midZoom*fabs(midZoom))+1.0;
+	double midGain = (midZoom*fabs(midZoom))+1.0;
 	double kalMid = 0.35-(D*0.25); //crossover frequency between mid/bass
 	double kalSub = 0.45+(D*0.25); //crossover frequency between bass/sub
 	
 	double bassZoom = (E*0.5)-0.25;
-	long double bassGain = (-bassZoom*fabs(bassZoom))+1.0; //control inverted
-	long double subGain = ((E*0.25)-0.125)+1.0;
+	double bassGain = (-bassZoom*fabs(bassZoom))+1.0; //control inverted
+	double subGain = ((E*0.25)-0.125)+1.0;
 	if (subGain < 1.0) subGain = 1.0; //very small sub shift, only pos.
 	
-	long double driveIn = (F-0.5)+1.0;
-	long double driveOut = (-(F-0.5)*fabs(F-0.5))+1.0;
+	double driveIn = (F-0.5)+1.0;
+	double driveOut = (-(F-0.5)*fabs(F-0.5))+1.0;
 	
 	int spacing = floor(overallscale); //should give us working basic scaling, usually 2 or 4
 	if (spacing < 1) spacing = 1; if (spacing > 16) spacing = 16;
@@ -784,17 +784,17 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 	
     while (--sampleFrames >= 0)
     {
-		long double inputSampleL = *in1;
-		long double inputSampleR = *in2;
+		double inputSampleL = *in1;
+		double inputSampleR = *in2;
 		if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;
 		if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;
 		inputSampleL *= driveIn;
 		inputSampleR *= driveIn;
 		
-		long double mid = inputSampleL + inputSampleR;
-		long double side = inputSampleL - inputSampleR;
+		double mid = inputSampleL + inputSampleR;
+		double side = inputSampleL - inputSampleR;
 		//assign mid and side.Between these sections, you can do mid/side processing
-		long double temp = side;
+		double temp = side;
 		
 		if (fpFlip) {
 			iirA = (iirA * (1.0 - iirSide)) + (temp * iirSide); temp = iirA;
@@ -810,8 +810,8 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		inputSampleR = (mid-side)/2.0;
 		//unassign mid and side
 		
-		long double drySampleL = inputSampleL;
-		long double drySampleR = inputSampleR;
+		double drySampleL = inputSampleL;
+		double drySampleR = inputSampleR;
 		
 		//begin Air3L
 		air[pvSL4] = air[pvAL4] - air[pvAL3]; air[pvSL3] = air[pvAL3] - air[pvAL2];
@@ -824,9 +824,9 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		if (air[gainAL] > 0.3*sqrt(overallscale)) air[gainAL] = 0.3*sqrt(overallscale);
 		air[pvAL4] = air[pvAL3]; air[pvAL3] = air[pvAL2];
 		air[pvAL2] = air[pvAL1]; air[pvAL1] = (air[gainAL] * air[outAL]) + drySampleL;
-		long double midL = drySampleL - ((air[outAL]*0.5)+(drySampleL*(0.457-(0.017*overallscale))));
+		double midL = drySampleL - ((air[outAL]*0.5)+(drySampleL*(0.457-(0.017*overallscale))));
 		temp = (midL + air[gndavgL])*0.5; air[gndavgL] = midL; midL = temp;
-		long double trebleL = drySampleL-midL;
+		double trebleL = drySampleL-midL;
 		//end Air3L
 		
 		//begin Air3R
@@ -840,9 +840,9 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		if (air[gainAR] > 0.3*sqrt(overallscale)) air[gainAR] = 0.3*sqrt(overallscale);
 		air[pvAR4] = air[pvAR3]; air[pvAR3] = air[pvAR2];
 		air[pvAR2] = air[pvAR1]; air[pvAR1] = (air[gainAR] * air[outAR]) + drySampleR;
-		long double midR = drySampleR - ((air[outAR]*0.5)+(drySampleR*(0.457-(0.017*overallscale))));
+		double midR = drySampleR - ((air[outAR]*0.5)+(drySampleR*(0.457-(0.017*overallscale))));
 		temp = (midR + air[gndavgR])*0.5; air[gndavgR] = midR; midR = temp;
-		long double trebleR = drySampleR-midR;
+		double trebleR = drySampleR-midR;
 		//end Air3R
 		
 		//begin KalmanML
@@ -868,7 +868,7 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		kalM[prevSampL3] = kalM[prevSampL2]; kalM[prevSampL2] = kalM[prevSampL1];
 		kalM[prevSampL1] = (kalM[kalGainL] * kalM[kalOutL]) + ((1.0-kalM[kalGainL])*temp);
 		//feed the chain of previous samples
-		long double bassL = (kalM[kalOutL]+kalM[kalAvgL])*0.5;
+		double bassL = (kalM[kalOutL]+kalM[kalAvgL])*0.5;
 		kalM[kalAvgL] = kalM[kalOutL];
 		midL -= bassL;
 		//end KalmanML
@@ -896,7 +896,7 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		kalM[prevSampR3] = kalM[prevSampR2]; kalM[prevSampR2] = kalM[prevSampR1];
 		kalM[prevSampR1] = (kalM[kalGainR] * kalM[kalOutR]) + ((1.0-kalM[kalGainR])*temp);
 		//feed the chain of previous samples
-		long double bassR = (kalM[kalOutR]+kalM[kalAvgR])*0.5;
+		double bassR = (kalM[kalOutR]+kalM[kalAvgR])*0.5;
 		kalM[kalAvgR] = kalM[kalOutR];
 		midR -= bassR;
 		//end KalmanMR
@@ -923,7 +923,7 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		kalS[prevSampL3] = kalS[prevSampL2]; kalS[prevSampL2] = kalS[prevSampL1];
 		kalS[prevSampL1] = (kalS[kalGainL] * kalS[kalOutL]) + ((1.0-kalS[kalGainL])*temp);
 		//feed the chain of previous samples
-		long double subL = (kalS[kalOutL]+kalS[kalAvgL])*0.5;
+		double subL = (kalS[kalOutL]+kalS[kalAvgL])*0.5;
 		kalS[kalAvgL] = kalS[kalOutL];
 		bassL -= subL;
 		//end KalmanSL
@@ -950,7 +950,7 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		kalS[prevSampR3] = kalS[prevSampR2]; kalS[prevSampR2] = kalS[prevSampR1];
 		kalS[prevSampR1] = (kalS[kalGainR] * kalS[kalOutR]) + ((1.0-kalS[kalGainR])*temp);
 		//feed the chain of previous samples
-		long double subR = (kalS[kalOutR]+kalS[kalAvgR])*0.5;
+		double subR = (kalS[kalOutR]+kalS[kalAvgR])*0.5;
 		kalS[kalAvgR] = kalS[kalOutR];
 		bassR -= subR;
 		//end KalmanSR
@@ -1070,7 +1070,7 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 		//end ClipOnly2 stereo as a little, compressed chunk that can be dropped into code
 		
 		temp = inputSampleL;
-		long double sinew = threshSinew * cos(lastSinewL*lastSinewL);
+		double sinew = threshSinew * cos(lastSinewL*lastSinewL);
 		if (inputSampleL - lastSinewL > sinew) temp = lastSinewL + sinew;
 		if (-(inputSampleL - lastSinewL) > sinew) temp = lastSinewL - sinew;
 		lastSinewL = temp;
@@ -1457,10 +1457,10 @@ void Mastering2::processDoubleReplacing(double **inputs, double **outputs, VstIn
 				//begin 64 bit stereo floating point dither
 				frexp((double)inputSampleL, &expon);
 				fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-				inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+				inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 				frexp((double)inputSampleR, &expon);
 				fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-				inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+				inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 				//end 64 bit stereo floating point dither
 				break; //Bypass for saving floating point files directly
 		}

@@ -308,6 +308,7 @@ public:
 
     // ---- audio thread: per sample. Call read() before the patch runs, write() after.
     float wowPh = 0, flPh = 0, hissLp = 0;
+    float cSat = -1, cAge = -1, drive = 1, norm = 1, lpA = 1;   // worked out when the knobs move
     Rng rng{4242};
 
     void read() {
@@ -316,9 +317,8 @@ public:
         wowPh = wrap1(wowPh + 0.6f / sr);
         flPh = wrap1(flPh + 7.3f / sr);
         float mod = (wow * 0.0035f * fsin2pi(wowPh) + fl * 0.0007f * fsin2pi(flPh)) * sr;   // samples of offset
-        float drive = 1.f + sat * 4.f;
-        float norm = 1.f / softclip(drive * 0.7f) * 0.7f;
-        float lpA = 1.f - std::exp(-kTwoPi * (18000.f * fexp2(-age * 4.5f)) / sr);
+        if (sat != cSat) { cSat = sat; drive = 1.f + sat * 4.f; norm = 1.f / softclip(drive * 0.7f) * 0.7f; }
+        if (age != cAge) { cAge = age; lpA = 1.f - std::exp(-kTwoPi * (18000.f * fexp2(-age * 4.5f)) / sr); }
         float hiss = age * age * 0.004f * rng.next();
         float vol = P(TP_VOLUME);
         mixL = mixR = 0;

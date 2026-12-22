@@ -16,13 +16,13 @@ void PurestSaturation::processReplacing(float **inputs, float **outputs, VstInt3
     float* out1 = outputs[0];
     float* out2 = outputs[1];
 	
-	long double inputGain = A*10.0;
-	long double outputGain = B;
+	double inputGain = A*10.0;
+	double outputGain = B;
 	
     while (--sampleFrames >= 0)
     {
-		long double inputSampleL = *in1;
-		long double inputSampleR = *in2;
+		double inputSampleL = *in1;
+		double inputSampleR = *in2;
 		if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;
 		if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;
 		
@@ -32,8 +32,8 @@ void PurestSaturation::processReplacing(float **inputs, float **outputs, VstInt3
 		}		
 		
 		inputSampleL = fmin(fmax(inputSampleL,-2.032610446872596),2.032610446872596);
-		long double X = inputSampleL * inputSampleL;
-		long double temp = inputSampleL * X;
+		double X = inputSampleL * inputSampleL;
+		double temp = inputSampleL * X;
 		inputSampleL -= (temp*0.125); temp *= X;
 		inputSampleL += (temp*0.0078125); temp *= X;
 		inputSampleL -= (temp*0.000244140625); temp *= X;
@@ -58,12 +58,12 @@ void PurestSaturation::processReplacing(float **inputs, float **outputs, VstInt3
 		}
 		
 		//begin 32 bit stereo floating point dither
-		int expon; frexpf((float)inputSampleL, &expon);
+		int expon; awExpon((float)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
-		frexpf((float)inputSampleR, &expon);
+		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
+		awExpon((float)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
+		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
 		//end 32 bit stereo floating point dither
 		
 		*out1 = inputSampleL;
@@ -83,13 +83,13 @@ void PurestSaturation::processDoubleReplacing(double **inputs, double **outputs,
     double* out1 = outputs[0];
     double* out2 = outputs[1];
 	
-	long double inputGain = A*10.0;
-	long double outputGain = B;
+	double inputGain = A*10.0;
+	double outputGain = B;
 	
     while (--sampleFrames >= 0)
     {
-		long double inputSampleL = *in1;
-		long double inputSampleR = *in2;
+		double inputSampleL = *in1;
+		double inputSampleR = *in2;
 		if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;
 		if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;
 		
@@ -99,8 +99,8 @@ void PurestSaturation::processDoubleReplacing(double **inputs, double **outputs,
 		}		
 		
 		inputSampleL = fmin(fmax(inputSampleL,-2.032610446872596),2.032610446872596);
-		long double X = inputSampleL * inputSampleL;
-		long double temp = inputSampleL * X;
+		double X = inputSampleL * inputSampleL;
+		double temp = inputSampleL * X;
 		inputSampleL -= (temp*0.125); temp *= X;
 		inputSampleL += (temp*0.0078125); temp *= X;
 		inputSampleL -= (temp*0.000244140625); temp *= X;
@@ -127,10 +127,10 @@ void PurestSaturation::processDoubleReplacing(double **inputs, double **outputs,
 		//begin 64 bit stereo floating point dither
 		int expon; frexp((double)inputSampleL, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+		inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 		frexp((double)inputSampleR, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+		inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 		//end 64 bit stereo floating point dither
 		
 		*out1 = inputSampleL;

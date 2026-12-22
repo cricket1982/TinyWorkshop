@@ -363,12 +363,12 @@ void BassAmp::processReplacing(float **inputs, float **outputs, VstInt32 sampleF
 		//apply stored up tiny corrections
 				
 		//begin 32 bit stereo floating point dither
-		int expon; frexpf((float)LinputSample, &expon);
+		int expon; awExpon((float)LinputSample, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		LinputSample += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
-		frexpf((float)RinputSample, &expon);
+		LinputSample += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
+		awExpon((float)RinputSample, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		RinputSample += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l * pow(2,expon+62));
+		RinputSample += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36 * awPow2(expon+62));
 		//end 32 bit stereo floating point dither
 		
 		*out1 = LinputSample;
@@ -737,10 +737,10 @@ void BassAmp::processDoubleReplacing(double **inputs, double **outputs, VstInt32
 		//begin 64 bit stereo floating point dither
 		//int expon; frexp((double)LinputSample, &expon);
 		fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;
-		//LinputSample += ((double(fpd)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+		//LinputSample += ((double(fpd)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 		//frexp((double)RinputSample, &expon);
 		fpdR ^= fpdR << 13; fpdR ^= fpdR >> 17; fpdR ^= fpdR << 5;
-		//RinputSample += ((double(fpd)-uint32_t(0x7fffffff)) * 1.1e-44l * pow(2,expon+62));
+		//RinputSample += ((double(fpd)-uint32_t(0x7fffffff)) * 1.1e-44 * awPow2(expon+62));
 		//end 64 bit stereo floating point dither
 		
 		*out1 = LinputSample;
